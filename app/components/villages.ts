@@ -75,7 +75,11 @@ export type Village = {
    * floating panels and their shadow, its emblem and its minimap mark.
    */
   color: string;
-  /** Grid position of the middle of the lot. Placed by hand, loosely. */
+  /**
+   * Grid position of the middle of the lot. Placed by hand, as close round
+   * the name as keeps 2 tiles of floor between lots and 5 between anything
+   * two villages show (pictures, headings, facts).
+   */
   col: number;
   row: number;
   /** One line, for the card shown on arrival. */
@@ -122,8 +126,8 @@ export const VILLAGES: Village[] = [
     place: "Kingston, ON",
     kind: "Education",
     // Forward, toward the name, so the home view takes it in on a 16:9
-    // screen, with 4 tiles of floor between its lot and the V8 Engine's.
-    col: -10,
+    // screen, with 5 tiles of floor between its lot and the V8 Engine's.
+    col: -9,
     row: -16,
     color: "#4c7bd9",
     summary: "Mechanical Engineering at Queen's.",
@@ -157,8 +161,8 @@ export const VILLAGES: Village[] = [
     dates: "Sep 2025 – May 2026",
     place: "Kingston, ON",
     kind: "Team",
-    col: -33,
-    row: -12,
+    col: -27,
+    row: -14,
     color: "#2a9d8f",
     summary: "Python drone-control scripts on ROS2 and PX4.",
     tagline: "Teaching drones to fly themselves.",
@@ -202,8 +206,8 @@ export const VILLAGES: Village[] = [
     dates: "Sep 2025 – Jan 2026",
     place: "Remote",
     kind: "Experience",
-    col: 20,
-    row: 0,
+    col: 16,
+    row: 3,
     color: "#8b6cdb",
     summary: "Autosave and publishing APIs for a chapter editor.",
     tagline: "So no chapter ever gets lost.",
@@ -253,7 +257,7 @@ export const VILLAGES: Village[] = [
     dates: "Jan 2026",
     place: "Project",
     kind: "Project",
-    col: -33,
+    col: -32,
     row: 8,
     color: "#e0705a",
     summary: "An AI interview coach that reads speech, eye contact and vocabulary.",
@@ -313,7 +317,7 @@ export const VILLAGES: Village[] = [
     place: "Project",
     kind: "Project",
     col: -13,
-    row: 15,
+    row: 14,
     color: "#e2a33b",
     summary: "Turns a goal into a roadmap where each step unlocks after its prerequisites.",
     tagline: "Big goals, one step at a time.",
@@ -374,7 +378,7 @@ export const VILLAGES: Village[] = [
     dates: "Jun 2026 – Present",
     place: "Mississauga, ON",
     kind: "Experience",
-    col: 14,
+    col: 12,
     row: 22,
     color: "#3f9e5b",
     summary: "A driver qualification platform that authorizes drivers by certification.",
@@ -429,8 +433,8 @@ export const VILLAGES: Village[] = [
     dates: "Jun 2026 – Present",
     place: "Mississauga, ON",
     kind: "Experience",
-    col: -9,
-    row: 35,
+    col: -6,
+    row: 32,
     color: "#3aa0c9",
     summary: "An indoor patient-tracking proof of concept with live geofences.",
     tagline: "Knowing where everyone is.",
@@ -495,7 +499,7 @@ export const VILLAGES: Village[] = [
     dates: "Sep 2026",
     place: "Project",
     kind: "Project",
-    col: -33,
+    col: -31,
     row: 28,
     color: "#5b5fc7",
     summary: "A banking app for managing accounts across banks and sending money.",
@@ -545,8 +549,8 @@ export const VILLAGES: Village[] = [
     dates: "Sep 2026",
     place: "Project",
     kind: "Project",
-    col: 10,
-    row: -20,
+    col: 12,
+    row: -17,
     color: "#b4545e",
     summary: "A V8 engine block, crankshaft and pistons, modelled in CAD.",
     tagline: "Eight cylinders, one crank.",

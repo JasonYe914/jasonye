@@ -1,6 +1,7 @@
 import { GLYPH_H, blockTextWidth } from "./blockLetters";
 import { PLATE } from "./float";
 import { sortBackToFront, type Box } from "./iso";
+import { NAME_TILES } from "./name";
 import { LOT, VILLAGES, lotOrigin, type Board, type Village } from "./villages";
 
 /*
@@ -206,7 +207,7 @@ const FACT_FALLBACK_SCALES = [0.7, 0.6, 0.5];
  */
 const FACT_SPILL = 8;
 const FACT_ABOVE = 6;
-/** The clear floor kept between the facts and another village's lot. */
+/** The clear floor kept between the facts and another village's lot, or the name's floor. */
 const LOT_GAP = 1;
 /** How finely the free floor is searched, in tiles. */
 const FACT_STEP = 0.25;
@@ -261,7 +262,7 @@ function clearance(a: Area, b: Area) {
  * front: on screen, just above the main image, nearest
  * `target` (the group's middle, in lot tiles). It may spill past the lot's
  * back edges, but stays inside the lot's outline on screen, off other
- * villages' lots and clear of `taken`. The group is tried at full size
+ * villages' lots and the name's floor, and clear of `taken`. The group is tried at full size
  * first and shrunk only as far as it must be; if it fits nowhere behind,
  * it goes wherever on the lot is roomiest. Returns each line's start on
  * its baseline, in lot tiles.
@@ -488,6 +489,8 @@ export function planVillage(village: Village): VillagePlan {
     const o = lotOrigin(v);
     return { c0: o.col - oc, c1: o.col - oc + LOT, r0: o.row - or, r1: o.row - or + LOT };
   });
+  // The name's floor too, so facts spilling past the lot never land on the letters.
+  others.push({ c0: NAME_TILES.c0 - oc, c1: NAME_TILES.c1 - oc, r0: NAME_TILES.r0 - or, r1: NAME_TILES.r1 - or });
   // Above the image on screen is back along both axes at once. The group's
   // bottom must sit higher on screen than the image's middle.
   const heroMid = { c: (hero.c0 + hero.c1) / 2, r: (hero.r0 + hero.r1) / 2 };
