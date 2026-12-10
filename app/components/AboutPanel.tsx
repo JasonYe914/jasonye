@@ -180,7 +180,7 @@ export default function AboutPanel({
   }, []);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    // Keep keys from walking the chicken while the page is open.
+    // Keep keys (E opens a village's details) from reaching the world while the page is open.
     event.stopPropagation();
     if (event.key === "Escape") onClose();
   }

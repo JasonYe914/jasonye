@@ -5,9 +5,6 @@ export const TILE_SIDE = 66;
 export const HALF_W = TILE_SIDE * Math.cos(Math.PI / 6);
 export const HALF_H = TILE_SIDE * Math.sin(Math.PI / 6);
 
-/** Unit step in grid space: [col, row]. Columns run down-right, rows down-left. */
-export type Direction = readonly [number, number];
-
 /**
  * Projects a point in grid space onto the screen. `col` and `row` are in
  * tiles, `z` is height in tiles above the floor surface (z = 0).
@@ -33,9 +30,6 @@ export type Box = {
   z0: number;
   z1: number;
 };
-
-/** Fill for each of the three faces visible from the camera. */
-export type FaceFills = { top: string; left: string; right: string };
 
 const EPSILON = 1e-9;
 
@@ -70,23 +64,7 @@ export function sortBackToFront<T extends { box: Box }>(items: T[]): T[] {
 
 /**
  * How many tiles each square ruled on the floor spans, along each side.
- * Squares start on even tiles. The chicken still steps one tile at a time;
- * the squares are only what the floor, and anything marking a spot on it,
- * is drawn in.
+ * Squares start on even tiles. The world is still laid out tile by tile; the
+ * squares are what the floor is ruled in, and what lifts under the pointer.
  */
 export const GRID_TILES = 2;
-
-/** Screen position of the middle of the floor square holding tile (col, row). */
-export function squareCenter(col: number, row: number) {
-  const c0 = Math.floor(col / GRID_TILES) * GRID_TILES;
-  const r0 = Math.floor(row / GRID_TILES) * GRID_TILES;
-  return project(c0 + GRID_TILES / 2, r0 + GRID_TILES / 2);
-}
-
-/** Whether two tiles lie in the same floor square. */
-export function sameSquare(c0: number, r0: number, c1: number, r1: number) {
-  return (
-    Math.floor(c0 / GRID_TILES) === Math.floor(c1 / GRID_TILES) &&
-    Math.floor(r0 / GRID_TILES) === Math.floor(r1 / GRID_TILES)
-  );
-}

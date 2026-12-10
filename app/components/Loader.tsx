@@ -1,20 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { CHICKEN_SCALE, drawChicken } from "./chicken";
-import { INTRO_SKIPPED_EVENT, intro } from "./introState";
-import { INTRO_LANDED_EVENT } from "./keyHints";
+import { INTRO_LANDED_EVENT, INTRO_SKIPPED_EVENT, intro } from "./introState";
 import { GALLERY_CLOSED_EVENT, projectsInUrl } from "./villageStore";
-import {
-  GRID_TILES,
-  HALF_H,
-  HALF_W,
-  TILE_SIDE,
-  squareCenter,
-  tileCenter,
-  type Direction,
-} from "./iso";
-import { HOME, NAME_TILES, drawName, fitZoom } from "./name";
+import { GRID_TILES, HALF_H, HALF_W } from "./iso";
+import { HOME, drawName, findNameCells, fitZoom } from "./name";
 import { lowEndTouch, pixelRatio } from "./pixelRatio";
 import { readPalette, watchTheme, type Palette } from "./theme";
 
@@ -61,24 +51,6 @@ const NAME_HEADROOM_TILES = 2;
  */
 const CONTACT_SHADOW_PX = 140;
 const CONTACT_SHADOW_ALPHA = 0.14;
-/**
- * The chicken lets go this long before the last piece of the name lands, so
- * it touches down just after the name is whole.
- */
-const CHICKEN_OVERLAP_MS = 400;
-/** How long the chicken takes to drop in from above the window. */
-const CHICKEN_FALL_MS = 800;
-/** The little hop it takes on landing. */
-const CHICKEN_HOP_MS = 340;
-const CHICKEN_HOP_PX = 12;
-/** Where the chicken stands, as World places it. */
-const CHICKEN_SPOT = tileCenter(0, 0);
-const CHICKEN_FACING: Direction = [0, 1];
-/** Size of the chicken's shadow on the ground, as drawn by drawChicken. */
-const SHADOW_RX = TILE_SIDE * 0.24 * CHICKEN_SCALE;
-const SHADOW_RY = TILE_SIDE * 0.14 * CHICKEN_SCALE;
-/** Pixels per tile when working out which tiles the name is painted on. */
-const PROBE_PX = 8;
 /** How long the overlay takes to fade once the floor is down. */
 const REVEAL_MS = 350;
 
@@ -91,17 +63,6 @@ const LEFT_SHADE = 0.16;
 const RIGHT_SHADE = 0.3;
 /** Time per frame spent picturing the name's blocks ahead of their fall. */
 const BLOCK_BUDGET_MS = 4;
-
-const MOVEMENT_KEYS = new Set([
-  "w",
-  "a",
-  "s",
-  "d",
-  "arrowup",
-  "arrowleft",
-  "arrowdown",
-  "arrowright",
-]);
 
 /** A floor block and its part in the intro. */
 type Tile = {
@@ -274,53 +235,6 @@ function sides(
   path.lineTo(x, bottom + h);
 }
 
-/** The tiles with any of the name or its accent tiles on them, as [col, row]. */
-function findNameCells() {
-  const cols = NAME_TILES.c1 - NAME_TILES.c0;
-  const rows = NAME_TILES.r1 - NAME_TILES.r0;
-  const probe = document.createElement("canvas");
-  probe.width = cols * PROBE_PX;
-  probe.height = rows * PROBE_PX;
-  const ctx = probe.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return [];
-
-  // Undo the projection, so the name is drawn square-on and every tile is
-  // its own square of pixels.
-  ctx.setTransform(
-    PROBE_PX,
-    0,
-    0,
-    PROBE_PX,
-    -NAME_TILES.c0 * PROBE_PX,
-    -NAME_TILES.r0 * PROBE_PX,
-  );
-  ctx.transform(0.5 / HALF_W, -0.5 / HALF_W, 0.5 / HALF_H, 0.5 / HALF_H, 0, 0);
-  drawName(ctx, {
-    ink: ["#000"],
-    strong: "#000",
-    mid: "#000",
-    soft: "#000",
-  });
-
-  const { data } = ctx.getImageData(0, 0, probe.width, probe.height);
-  const cells: [number, number][] = [];
-  for (let row = 0; row < rows; row++) {
-    for (let col = 0; col < cols; col++) {
-      let painted = false;
-      // Edge pixels count too: a sliver of a curve still has to come along.
-      for (let py = 0; py < PROBE_PX && !painted; py++) {
-        for (let px = 0; px < PROBE_PX && !painted; px++) {
-          const pixel =
-            (row * PROBE_PX + py) * probe.width + col * PROBE_PX + px;
-          painted = data[4 * pixel + 3] > 8;
-        }
-      }
-      if (painted) cells.push([NAME_TILES.c0 + col, NAME_TILES.r0 + row]);
-    }
-  }
-  return cells;
-}
-
 /**
  * Every block of the intro for this window size, ordered back to front, plus
  * how long it all takes.
@@ -419,11 +333,7 @@ function layFloor(
     nameMs = Math.max(nameMs, release + duration);
   }
 
-  // Last of all, the chicken drops in onto its tile.
-  const chickenAt = nameMs - CHICKEN_OVERLAP_MS;
-  const chickenDrop = CHICKEN_SPOT.y - windowTop + TILE_SIDE * 1.5;
-  const settleMs = chickenAt + CHICKEN_FALL_MS + CHICKEN_HOP_MS;
-  return { tiles, settleMs, chickenAt, chickenDrop };
+  return { tiles, settleMs: nameMs };
 }
 
 /**
@@ -451,8 +361,6 @@ function startLoader(canvas: HTMLCanvasElement, onLanded: () => void) {
   let tiles: Tile[] = [];
   let flush = emptyFlush();
   let settleMs = 0;
-  let chickenAt = 0;
-  let chickenDrop = 0;
   let colors: Palette = readPalette();
   let nameCells: [number, number][] | null = null;
   let frame = 0;
@@ -640,40 +548,6 @@ function startLoader(canvas: HTMLCanvasElement, onLanded: () => void) {
     }
     ctx.globalAlpha = 1;
 
-    // The chicken drops in last: it glides down like the name, its shadow
-    // gathering beneath it, then takes a little hop as it lands.
-    const sinceChicken = sinceSettle - chickenAt;
-    if (settleAt !== null && sinceChicken > 0) {
-      const fell = clamp01(sinceChicken / CHICKEN_FALL_MS);
-      const hopped = clamp01((sinceChicken - CHICKEN_FALL_MS) / CHICKEN_HOP_MS);
-      const lift =
-        chickenDrop * (1 - easeInOutCubic(fell)) +
-        CHICKEN_HOP_PX * Math.sin(Math.PI * hopped);
-      const { x, y } = CHICKEN_SPOT;
-
-      // Its floor square is shaded as it comes in to land, as World shades it.
-      const arriving = clamp01((fell - 0.6) / 0.4);
-      ctx.globalAlpha = arriving;
-      ctx.beginPath();
-      const square = squareCenter(0, 0);
-      diamond(ctx, square.x, square.y, GRID_TILES);
-      ctx.fillStyle = colors.here;
-      ctx.fill();
-      ctx.lineWidth = 1.25 / zoom;
-      ctx.strokeStyle = colors.hereEdge;
-      ctx.stroke();
-
-      ctx.globalAlpha = clamp01(1 - lift / chickenDrop);
-      ctx.beginPath();
-      const near = 0.4 + 0.6 * ctx.globalAlpha;
-      ctx.ellipse(x, y, SHADOW_RX * near, SHADOW_RY * near, 0, 0, Math.PI * 2);
-      ctx.fillStyle = colors.shadow;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      // Its own shadow is drawn above, so it can grow as the chicken nears.
-      drawChicken(ctx, x, y, CHICKEN_FACING, lift, "transparent");
-    }
-
     if (settleAt !== null && sinceSettle >= settleMs) {
       if (!landed) {
         landed = true;
@@ -705,11 +579,7 @@ function startLoader(canvas: HTMLCanvasElement, onLanded: () => void) {
     canvas.width = Math.round(window.innerWidth * dpr);
     canvas.height = Math.round(window.innerHeight * dpr);
     nameCells ??= findNameCells();
-    ({ tiles, settleMs, chickenAt, chickenDrop } = layFloor(
-      width,
-      height,
-      nameCells,
-    ));
+    ({ tiles, settleMs } = layFloor(width, height, nameCells));
     // New blocks for the new size: they settle into fresh paths.
     flush = emptyFlush();
     schedule();
@@ -793,24 +663,11 @@ export default function Loader() {
         // double mount would otherwise cut short).
         intro.markPlayed();
         setPhase("reveal");
-        // Tells the home page to show the movement keys.
+        // Tells the world the intro is over.
         window.dispatchEvent(new Event(INTRO_LANDED_EVENT));
       });
     }
   }, [onGallery]);
-
-  // Keep the chicken still under the overlay: if it walked off, the view
-  // would pan and the floor would no longer line up with the blocks here.
-  useEffect(() => {
-    if (phase === "done") return;
-    const swallowMovement = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (MOVEMENT_KEYS.has(event.key.toLowerCase())) event.stopPropagation();
-    };
-    window.addEventListener("keydown", swallowMovement, { capture: true });
-    return () =>
-      window.removeEventListener("keydown", swallowMovement, { capture: true });
-  }, [phase]);
 
   if (phase === "done" || onGallery) return null;
 

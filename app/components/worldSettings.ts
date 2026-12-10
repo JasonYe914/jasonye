@@ -7,7 +7,7 @@
 export type WorldSettings = {
   /** The minimap in the bottom-right corner. */
   minimap: boolean;
-  /** The chicken's coordinates, in the minimap's corner. */
+  /** The coordinates of the middle of the view, in the minimap's corner. */
   coords: boolean;
   /** Sliding the view with the mouse at a window edge. */
   edgePan: boolean;

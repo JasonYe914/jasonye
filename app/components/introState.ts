@@ -18,3 +18,9 @@ export const intro = {
  * another panel, not the world), so the world settles straight away.
  */
 export const INTRO_SKIPPED_EVENT = "intro:skipped";
+
+/**
+ * Fired on `window` by the intro once the name has landed, so the world
+ * pulls back to the overview and the controls guide shows.
+ */
+export const INTRO_LANDED_EVENT = "intro:landed";

@@ -87,8 +87,8 @@ export type Village = {
    */
   tagline: string;
   /**
-   * A few short lines painted under the name once the chicken is inside
-   * the lot, and taken away when it leaves. Fragments, not sentences:
+   * A few short lines painted under the name while the view is on the lot,
+   * and taken away when it moves off. Fragments, not sentences:
    * keep each under about 30 characters, and keep to three or so.
    */
   facts: string[];

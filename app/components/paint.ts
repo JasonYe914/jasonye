@@ -37,9 +37,9 @@ function rgb(hex: string) {
 }
 
 /**
- * The grey a colour turns under CSS `grayscale(1)`, as a hex. The world is
- * black and white apart from the chicken, so every other colour drawn on
- * the canvas goes through this.
+ * The grey a colour turns under CSS `grayscale(1)`, as a hex. The objects in
+ * the world are drawn in greys, so every colour they are drawn in goes
+ * through this.
  */
 export function grayscale(hex: string) {
   let value = hex.replace("#", "").trim();

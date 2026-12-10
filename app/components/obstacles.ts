@@ -12,9 +12,9 @@ import { inWorld } from "./worldEdge";
 const BLOCK = 64;
 /** A cell not yet worked out. */
 const UNKNOWN = 0;
-/** A cell the chicken can stand on. */
+/** A cell that can be stood on. */
 const OPEN = 1;
-/** A cell the chicken cannot stand on. */
+/** A cell that cannot be stood on. */
 const SOLID = 2;
 
 /** Cached cells for each block of tiles, keyed by block. */
@@ -27,11 +27,11 @@ function blockKey(i: number, j: number) {
 
 /** The slow answer, asking every source of obstacles in turn. */
 function computeBlocked(col: number, row: number) {
-  // Off the edge of the world counts as blocked, so walking and routes stop there.
+  // Off the edge of the world counts as blocked, so the minis stay inside it.
   return !inWorld(col, row) || isBlocked(col, row) || placeBlocks(col, row) || propAt(col, row) !== null;
 }
 
-/** Whether the chicken cannot stand on the tile (a building, something standing in a place, or a prop). */
+/** Whether the tile cannot be stood on (an image, something standing in a place, a prop, or off the world's edge). */
 export function blockedAt(col: number, row: number): boolean {
   const i = Math.floor(col / BLOCK);
   const j = Math.floor(row / BLOCK);

@@ -1,7 +1,7 @@
 # Jason Ye — Portfolio
 
-My personal portfolio: an isometric world you walk around as a chicken, with
-a landmark for each part of my résumé and a gallery of projects.
+My personal portfolio: an isometric world you drag around to explore, with a
+landmark for each part of my résumé and a gallery of projects.
 
 Built with [Next.js](https://nextjs.org) and React, and drawn on a canvas.
 

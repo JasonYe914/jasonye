@@ -54,13 +54,10 @@ export type Palette = {
   mark: string;
   /** The minimap's ground. */
   map: string;
-  /** The tile the chicken is on: its shade, and the outline round it. */
+  /** The floor square under the pointer as it lifts: its shade, and the outline round it. */
   here: string;
   hereEdge: string;
-  /** The route's squares: far from the target, and next to it. */
-  routeFar: string;
-  routeNear: string;
-  /** The chicken's shadow. */
+  /** The shadow under a prop. */
   shadow: string;
   /** The name's gradient stops, from its first letter to its last. */
   ink: string[];
@@ -83,8 +80,6 @@ export function readPalette(): Palette {
     map: read("--map-floor"),
     here: read("--tile-here"),
     hereEdge: read("--tile-here-edge"),
-    routeFar: read("--route-far"),
-    routeNear: read("--route-near"),
     shadow: read("--shadow"),
     ink: [read("--name-1"), read("--name-2"), read("--name-3"), read("--name-4")],
     strong: read("--accent-strong"),

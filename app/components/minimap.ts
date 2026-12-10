@@ -1,4 +1,4 @@
-import { HALF_H, HALF_W, project, type Direction } from "./iso";
+import { HALF_H, HALF_W, project } from "./iso";
 import { LANDMARKS } from "./landmarks";
 import { pixelRatio } from "./pixelRatio";
 import { drawNameFlat } from "./name";
@@ -7,15 +7,15 @@ import { PLANS } from "./villageLayout";
 import type { Palette } from "./theme";
 
 /*
- * The minimap is the world from straight above, turned so the W key is
- * north. On screen the grid's axes run diagonally, but here they are the
- * map's own: a column step (D) goes right, and a row step back (W) goes
- * up. So the name, laid out along the columns, reads straight across.
+ * The minimap is the world from straight above, turned so a step back along
+ * the rows is north. On screen the grid's axes run diagonally, but here they are the
+ * map's own: a step along the columns goes right, and a step back along the
+ * rows goes up. So the name, laid out along the columns, reads straight across.
  *
  * It shows what the screen shows, centred where the camera is, and is
  * kept spare: the name, each village's images in its hue, the places as
- * hairline outlines, a small arrow at the rim for each
- * landmark out of view, and the chicken as a dot. No labels; the world
+ * hairline outlines, and a small arrow at the rim for each
+ * landmark out of view. No labels; the world
  * has those.
  */
 
@@ -27,30 +27,12 @@ const MARGIN = 1.08;
 /** How far in from the map's edge off-map landmarks are pointed at from. */
 const EDGE_INSET = 8;
 
-/**
- * A colour at zero opacity. Canvas gradients blend through unpremultiplied
- * colour, so fading to plain "transparent" (transparent black) would dirty
- * the fade with grey; fading to the same colour at zero opacity doesn't.
- */
-function clear(hex: string) {
-  const value = hex.replace("#", "");
-  const full =
-    value.length === 3 ? [...value].map((digit) => digit + digit).join("") : value;
-  const n = parseInt(full.slice(0, 6), 16);
-  if (Number.isNaN(n)) return "transparent";
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, 0)`;
-}
-
 export type MapState = {
   /** Centre and size of the main view, in world pixels. */
   cameraX: number;
   cameraY: number;
   viewWidth: number;
   viewHeight: number;
-  /** The middle of the chicken, in grid space; fractional mid-step. */
-  chickenCol: number;
-  chickenRow: number;
-  facing: Direction;
   /** Unused by this map, which always shows just what the screen shows. */
   viewAlpha?: number;
 };
@@ -65,12 +47,9 @@ export type MapFrame = { centerCol: number; centerRow: number; tilePx: number };
 export function mapFrame(
   w: number,
   h: number,
-  // Anything else in the state (the chicken) doesn't move the framing.
-  state: Pick<MapState, "cameraX" | "cameraY" | "viewWidth" | "viewHeight"> &
-    Partial<MapState>,
+  state: Pick<MapState, "cameraX" | "cameraY" | "viewWidth" | "viewHeight">,
 ): MapFrame {
-  // The map moves only when the view pans, and the chicken moves about
-  // inside it just as it does on screen.
+  // The map moves only when the view pans.
   const centerCol = (state.cameraX / HALF_W + state.cameraY / HALF_H) / 2;
   const centerRow = (state.cameraY / HALF_H - state.cameraX / HALF_W) / 2;
   // The window is a rectangle on screen but a diamond on the grid, reaching
@@ -137,8 +116,6 @@ export function drawMinimap(
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   drawLandmarks(ctx, w, h, toMap, colors);
-  const chicken = toMap(state.chickenCol, state.chickenRow);
-  drawPuck(ctx, chicken.x, chicken.y, state.facing, colors);
 }
 
 /** A small arrow on the map's edge for each landmark out of view. */
@@ -177,38 +154,4 @@ function drawLandmarks(
     ctx.restore();
   }
   ctx.globalAlpha = 1;
-}
-
-/** The chicken: a dot with a faint cone showing where it faces. */
-function drawPuck(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  [dc, dr]: Direction,
-  colors: Palette,
-) {
-  // Grid axes are the map's axes, so a step (dc, dr) points along (dc, dr).
-  const heading = Math.atan2(dr, dc);
-  const spread = 0.62;
-  const cone = ctx.createRadialGradient(x, y, 0, x, y, 18);
-  cone.addColorStop(0, colors.strong);
-  cone.addColorStop(1, clear(colors.strong));
-  ctx.globalAlpha = 0.2;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.arc(x, y, 18, heading - spread, heading + spread);
-  ctx.closePath();
-  ctx.fillStyle = cone;
-  ctx.fill();
-  ctx.globalAlpha = 1;
-
-  ctx.beginPath();
-  ctx.arc(x, y, 5.5, 0, Math.PI * 2);
-  ctx.fillStyle = colors.map;
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(x, y, 3.5, 0, Math.PI * 2);
-  ctx.fillStyle = colors.strong;
-  ctx.fill();
 }
