@@ -1,13 +1,12 @@
 /**
  * The floor lifting under the pointer. The square under it rises and the
  * squares round it rise less the further away they are; once the pointer
- * moves on they sink back slowly, leaving a fading trail behind it. Every
- * square lifts with whatever is painted on it: the floor as painted this
- * frame (its ruling, the name, the villages' plazas and words) is copied
- * once, and each lifted square's own piece of that copy is drawn again
- * higher up. Drawn after everything lying on the floor and before anything
- * standing or floating over it, so a lifted square hides the floor behind
- * it as a raised block would.
+ * moves on they sink smoothly back down. Every square lifts with whatever
+ * is painted on it: the floor as painted this frame (its ruling, the name,
+ * the villages' plazas and words) is copied once, and each lifted square's
+ * own piece of that copy is drawn again higher up. Drawn after everything
+ * lying on the floor and before anything standing or floating over it, so
+ * a lifted square hides the floor behind it as a raised block would.
  */
 
 import { tileKey, type FloorFrame, type Tile } from "./floor";
@@ -22,27 +21,26 @@ import { mixHex, type Palette } from "./theme";
  */
 const LIFT_PX = 28;
 /** How fast the lift falls off, in tiles between square middles: this far away a square lifts about a third as high. */
-const SPREAD_TILES = 3.5;
-/** Squares this far away or more, in tiles, don't lift: at twice the spread the lift is under half a pixel anyway. */
-const REACH_TILES = 7;
+const SPREAD_TILES = 2.5;
+/** Squares this far away or more, in tiles, don't lift: only the square under the pointer and the eight round it do, which keeps each frame cheap. */
+const REACH_TILES = 4;
 /**
- * How quickly a square rises, and sinks back: the time to close most of
- * the gap. Sinking is much slower, so a trail lingers behind the pointer.
+ * Roughly how long a square takes to rise to its height, and to sink back:
+ * the smoothing time of a critically damped spring, which starts and stops
+ * gently and carries its speed on when the pointer moves mid-rise.
  */
-const RISE_MS = 110;
-const SINK_MS = 450;
-/**
- * The slowest a square moves, in world pixels a second, so it arrives
- * rather than creeping through the last fraction of a pixel for frames on end.
- */
-const MIN_SPEED = 8;
+const RISE_MS = 140;
+const SINK_MS = 280;
+/** A square this close to its height, in world pixels, and slower than SETTLE_SPEED world pixels a second, has arrived. */
+const SETTLE_PX = 0.1;
+const SETTLE_SPEED = 2;
 /** How much darker a lifted square's right side is than its left, so the two read as two faces. */
 const RIGHT_SIDE_SHADE = 0.1;
 
 type Point = { x: number; y: number };
 type Square = { col: number; row: number };
-/** A floor square on its way up or down; `col` and `row` are its top-left tile. */
-type LiftedSquare = Square & { height: number };
+/** A floor square on its way up or down; `col` and `row` are its top-left tile, `speed` is in world pixels per millisecond. */
+type LiftedSquare = Square & { height: number; speed: number };
 type Corners = Record<"back" | "right" | "front" | "left", Point>;
 /** A box in world pixels, or in whole device pixels once placed on the canvas. */
 type PixelBox = { x: number; y: number; w: number; h: number };
@@ -92,8 +90,8 @@ export function stepFloorLift(lift: FloorLift, tiles: Map<number, Tile>, now: nu
   let moving = false;
   for (const [key, square] of lift.squares) {
     const target = canLift(square, tiles) ? heightFor(square, lift.hovered) : 0;
-    const easeMs = target > square.height ? RISE_MS : SINK_MS;
-    square.height = approach(square.height, target, dt, easeMs);
+    const smoothMs = target > square.height ? RISE_MS : SINK_MS;
+    springTowards(square, target, dt, smoothMs);
     if (target === 0 && square.height === 0) {
       lift.squares.delete(key);
       continue;
@@ -141,12 +139,26 @@ export function drawFloorLift(
   ctx.restore();
 }
 
-/** Moves `from` towards `to`: most of the way in about `easeMs`, never slower than MIN_SPEED, and exactly onto `to` at the end. */
-function approach(from: number, to: number, dt: number, easeMs: number) {
-  const gap = to - from;
-  const step = Math.max(Math.abs(gap) * (1 - Math.exp(-dt / easeMs)), (MIN_SPEED * dt) / 1000);
-  if (step >= Math.abs(gap)) return to;
-  return from + Math.sign(gap) * step;
+/**
+ * Moves a square one frame towards `target` as a critically damped spring.
+ * This is the closed-form step from Game Programming Gems 4, "Critically
+ * Damped Ease-In/Ease-Out Smoothing", which stays stable whatever the
+ * frame time.
+ */
+function springTowards(square: LiftedSquare, target: number, dt: number, smoothMs: number) {
+  const omega = 2 / smoothMs;
+  const x = omega * dt;
+  const decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+  const offset = square.height - target;
+  const pull = (square.speed + omega * offset) * dt;
+  square.speed = (square.speed - omega * pull) * decay;
+  square.height = target + (offset + pull) * decay;
+  const overshot = (square.height - target) * offset < 0;
+  const arrived = Math.abs(square.height - target) < SETTLE_PX && Math.abs(square.speed) * 1000 < SETTLE_SPEED;
+  if (overshot || arrived) {
+    square.height = target;
+    square.speed = 0;
+  }
 }
 
 /** The top-left tile of the floor square holding `tile`. */
@@ -168,7 +180,7 @@ function addSquaresInReach(lift: FloorLift, tiles: Map<number, Tile>) {
       const key = tileKey(square.col, square.row);
       if (lift.squares.has(key)) continue;
       if (heightFor(square, hovered) === 0 || !canLift(square, tiles)) continue;
-      lift.squares.set(key, { ...square, height: 0 });
+      lift.squares.set(key, { ...square, height: 0, speed: 0 });
     }
   }
 }
