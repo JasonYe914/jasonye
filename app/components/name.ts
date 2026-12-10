@@ -64,8 +64,8 @@ export function fitZoom(width: number, height: number) {
  * intro's, so the view eases out a touch and hints at the floor beyond
  * the name, without pulling all the way back to take in every village.
  */
-const OVERVIEW_WIDTH = (right - left) * 2;
-const OVERVIEW_HEIGHT = (bottom - top) * 2.25;
+const OVERVIEW_WIDTH = (right - left) * 2.35;
+const OVERVIEW_HEIGHT = (bottom - top) * 2.65;
 
 /** Scale at which the name and the villages round it fit the window. */
 export function overviewZoom(width: number, height: number) {
