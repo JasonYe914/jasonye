@@ -8,11 +8,7 @@ import { HALF_H, HALF_W, project } from "./iso";
  */
 const LINES = ["JASON", "YE"];
 
-/**
- * Grid position of the name's top-left corner. Chosen so the chicken, which
- * starts on tile (0, 0), stands in the open floor to the right of the second
- * line.
- */
+/** Grid position of the name's top-left corner. */
 const ORIGIN = { col: -13, row: -7 };
 
 /** Grid-space box of each line of the name. */
@@ -184,4 +180,57 @@ export function drawNameFlat(
   ctx.fillStyle = ink;
   ctx.fill(shapes.solid);
   ctx.restore();
+}
+
+/** Pixels per tile when working out which tiles the name is painted on. */
+const PROBE_PX = 8;
+
+/**
+ * The tiles with any of the name or its accent tiles on them, as [col, row].
+ * Paints the name on a scratch canvas, so only call it in the browser.
+ */
+export function findNameCells(): [number, number][] {
+  const cols = NAME_TILES.c1 - NAME_TILES.c0;
+  const rows = NAME_TILES.r1 - NAME_TILES.r0;
+  const probe = document.createElement("canvas");
+  probe.width = cols * PROBE_PX;
+  probe.height = rows * PROBE_PX;
+  const ctx = probe.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return [];
+
+  // Undo the projection, so the name is drawn square-on and every tile is
+  // its own square of pixels.
+  ctx.setTransform(
+    PROBE_PX,
+    0,
+    0,
+    PROBE_PX,
+    -NAME_TILES.c0 * PROBE_PX,
+    -NAME_TILES.r0 * PROBE_PX,
+  );
+  ctx.transform(0.5 / HALF_W, -0.5 / HALF_W, 0.5 / HALF_H, 0.5 / HALF_H, 0, 0);
+  drawName(ctx, {
+    ink: ["#000"],
+    strong: "#000",
+    mid: "#000",
+    soft: "#000",
+  });
+
+  const { data } = ctx.getImageData(0, 0, probe.width, probe.height);
+  const cells: [number, number][] = [];
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      let painted = false;
+      // Edge pixels count too: a sliver of a curve still has to come along.
+      for (let py = 0; py < PROBE_PX && !painted; py++) {
+        for (let px = 0; px < PROBE_PX && !painted; px++) {
+          const pixel =
+            (row * PROBE_PX + py) * probe.width + col * PROBE_PX + px;
+          painted = data[4 * pixel + 3] > 8;
+        }
+      }
+      if (painted) cells.push([NAME_TILES.c0 + col, NAME_TILES.r0 + row]);
+    }
+  }
+  return cells;
 }

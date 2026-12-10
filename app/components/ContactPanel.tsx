@@ -97,7 +97,7 @@ export default function ContactPanel({ onClose }: { onClose: () => void }) {
   }, [copied]);
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
-    // Keep keys from walking the chicken while the card is open.
+    // Keep keys (E opens a village's details) from reaching the world while the card is open.
     event.stopPropagation();
     if (event.key === "Escape") onClose();
   }

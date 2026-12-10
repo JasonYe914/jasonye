@@ -1,37 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { INTRO_LANDED_EVENT } from "./keyHints";
+import { INTRO_LANDED_EVENT } from "./introState";
 import { GUIDE_EVENT, worldSettings } from "./worldSettings";
 
 /** Wait after the intro lands, so the view has pulled back first. */
 const SHOW_DELAY_MS = 1500;
 
-/** Keys that walk the chicken; pressing one also puts the guide away. */
-const MOVE_KEYS = new Set([
-  "w",
-  "a",
-  "s",
-  "d",
-  "arrowup",
-  "arrowdown",
-  "arrowleft",
-  "arrowright",
-]);
-
 function Key({ children }: { children: ReactNode }) {
   return <kbd className="guide-key">{children}</kbd>;
 }
 
-function MouseIcon({ button }: { button: "right" | "wheel" }) {
+function MouseIcon({ button }: { button: "left" | "wheel" }) {
   return (
     <svg className="guide-mouse" viewBox="0 0 24 24" aria-hidden="true">
       <rect x="6" y="3" width="12" height="18" rx="6" />
       <path d="M12 3v6.5M6 9.5h12" />
-      {button === "right" ? (
+      {button === "left" ? (
         <path
           className="guide-mouse-on"
-          d="M12 3.6a5.4 5.4 0 0 1 5.4 5.4v.5H12Z"
+          d="M12 3.6a5.4 5.4 0 0 0-5.4 5.4v.5H12Z"
         />
       ) : (
         <rect
@@ -48,7 +36,7 @@ function MouseIcon({ button }: { button: "right" | "wheel" }) {
 }
 
 /** A fingertip gesture, drawn in the same line style as the mouse. */
-function TouchIcon({ gesture }: { gesture: "tap" | "drag" | "pinch" | "details" }) {
+function TouchIcon({ gesture }: { gesture: "tap" | "drag" | "pinch" }) {
   return (
     <svg className="guide-mouse" viewBox="0 0 24 24" aria-hidden="true">
       {gesture === "tap" && (
@@ -65,13 +53,6 @@ function TouchIcon({ gesture }: { gesture: "tap" | "drag" | "pinch" | "details" 
           <path d="M5 10l-2 2 2 2M19 10l2 2-2 2M10 5l2-2 2 2M10 19l2 2 2-2" />
         </>
       )}
-      {gesture === "details" && (
-        <>
-          <rect x="3.5" y="3.5" width="15" height="15" rx="3" />
-          <path d="M7.5 8.5h7M7.5 12h4.5" />
-          <circle className="guide-mouse-on" cx="17.5" cy="17.5" r="3" />
-        </>
-      )}
       {gesture === "pinch" && (
         <>
           <circle className="guide-mouse-on" cx="8.5" cy="15.5" r="2.6" />
@@ -86,11 +67,6 @@ function TouchIcon({ gesture }: { gesture: "tap" | "drag" | "pinch" | "details" 
 /** The same guide for a touch screen, where there are no keys or mouse. */
 const TOUCH_ROWS: { keys: ReactNode; label: string; spoken: string }[] = [
   {
-    keys: <TouchIcon gesture="tap" />,
-    label: "Go to",
-    spoken: "Tap a tile to walk the chicken there.",
-  },
-  {
     keys: <TouchIcon gesture="drag" />,
     label: "Look",
     spoken: "Drag to look around the world.",
@@ -101,9 +77,9 @@ const TOUCH_ROWS: { keys: ReactNode; label: string; spoken: string }[] = [
     spoken: "Pinch to zoom in and out.",
   },
   {
-    keys: <TouchIcon gesture="details" />,
+    keys: <TouchIcon gesture="tap" />,
     label: "Details",
-    spoken: "Tap the chicken while it stands in a place to read that place's details.",
+    spoken: "Tap a landmark to read its details.",
   },
 ];
 
@@ -113,21 +89,9 @@ const TOUCH_ROWS: { keys: ReactNode; label: string; spoken: string }[] = [
  */
 const ROWS: { keys: ReactNode; label: string; spoken: string }[] = [
   {
-    keys: (
-      <span className="guide-wasd">
-        <Key>W</Key>
-        <Key>A</Key>
-        <Key>S</Key>
-        <Key>D</Key>
-      </span>
-    ),
-    label: "Move",
-    spoken: "W, A, S and D, or the arrow keys, walk the chicken.",
-  },
-  {
-    keys: <MouseIcon button="right" />,
-    label: "Go to",
-    spoken: "Right-click a tile to walk there.",
+    keys: <MouseIcon button="left" />,
+    label: "Look",
+    spoken: "Drag to look around the world.",
   },
   {
     keys: <MouseIcon button="wheel" />,
@@ -137,13 +101,7 @@ const ROWS: { keys: ReactNode; label: string; spoken: string }[] = [
   {
     keys: <Key>E</Key>,
     label: "Details",
-    spoken: "E opens the details of what the chicken stands beside.",
-  },
-  {
-    keys: <kbd className="guide-key is-wide">Space</kbd>,
-    // A no-break space keeps the slash with "Centre" when the label wraps.
-    label: "Centre / follow",
-    spoken: "Space brings the view back to the chicken; hold it and the view follows the chicken.",
+    spoken: "Click a landmark, or press E, to read its details.",
   },
 ];
 
@@ -176,8 +134,7 @@ export default function WorldGuide() {
     if (!open) return;
     button.current?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase();
-      if (key === "escape" || MOVE_KEYS.has(key)) close();
+      if (event.key === "Escape") close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

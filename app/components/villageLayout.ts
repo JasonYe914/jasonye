@@ -41,7 +41,7 @@ export type ColorKey =
  */
 export type InkKey = "ink" | "muted" | "accent" | "accent2" | "hueUp" | "hueDown";
 
-/** Something floating, drawn in depth order with the chicken. */
+/** Something floating, drawn in depth order. */
 export type Solid =
   | { kind: "box"; box: Box; color: ColorKey }
   /** `turned`: the picture is laid a quarter turn round, its top edge to the left. */
@@ -66,8 +66,8 @@ export type Flat =
       text: string;
       color: InkKey;
       /**
-       * Set on the facts: shown only while the chicken is inside the lot,
-       * and the order they fade in, from 0.
+       * Set on the facts: shown only while the view is on the lot, and
+       * the order they fade in, from 0.
        */
       reveal?: number;
       /**
@@ -85,29 +85,15 @@ export type Flat =
 
 type Area = { c0: number; c1: number; r0: number; r1: number };
 
-/** A place that shows a fact when the chicken stands beside it. */
-export type Spot = {
-  id: string;
-  type: "intro" | "board";
-  title: string;
-  text: string;
-  /** World grid area, and how far round it still counts as beside it. */
-  area: Area;
-  reach: number;
-};
-
 export type VillagePlan = {
   village: Village;
   /** World grid position of the lot's top-left corner. */
   col: number;
   row: number;
   flats: Flat[];
-  /** Back to front, without the chicken. */
+  /** Back to front. */
   solids: Solid[];
-  spots: Spot[];
-  /** The open floor in front of the images, where the summary shows. */
-  plaza: Area;
-  /** Tiles the chicken can't step onto, as "col,row". */
+  /** Tiles under an image, as "col,row", which the minis can't hop onto. */
   blocked: Set<string>;
 };
 
@@ -271,8 +257,8 @@ function clearance(a: Area, b: Area) {
 }
 
 /**
- * Sets the facts as one group on the far side of the village from where
- * the chicken walks in: on screen, just above the main image, nearest
+ * Sets the facts as one group on the far side of the village from its
+ * front: on screen, just above the main image, nearest
  * `target` (the group's middle, in lot tiles). It may spill past the lot's
  * back edges, but stays inside the lot's outline on screen, off other
  * villages' lots and clear of `taken`. The group is tried at full size
@@ -307,7 +293,7 @@ function placeFacts(
     // runs from c - 0.1 size to c + its width across, and from r - size to
     // r + 0.45 size down. Each line's area splits into a part
     // that moves only with c and a part that moves only with r, worked out
-    // once per column and once per row rather than for every spot. The
+    // once per column and once per row rather than for every position. The
     // spots are still tried in the same order with the same arithmetic, so
     // the same one wins.
     const widths = lines.map((l) => textWidth(l.text, l.size, FACT_GLYPH));
@@ -373,17 +359,12 @@ function placeFacts(
   return [];
 }
 
-function sentenceCase(text: string) {
-  return text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
-}
-
 export function planVillage(village: Village): VillagePlan {
   const origin = lotOrigin(village);
   const oc = origin.col;
   const or = origin.row;
   const flats: Flat[] = [];
   const solids: Solid[] = [];
-  const spots: Spot[] = [];
 
   /** Moves a lot-space area into the world. */
   const place = (a: Area): Area => ({
@@ -410,8 +391,6 @@ export function planVillage(village: Village): VillagePlan {
       spin,
       box: { ...place(area), z0: lift - PLATE, z1: lift },
     });
-  const spot = (id: string, type: Spot["type"], title: string, text: string, area: Area, reach = 1) =>
-    spots.push({ id, type, title, text, reach, area: place(area) });
 
   // The main image, set out by the village's variant: about the middle of
   // the lot, with its front edge at HERO_FRONT unless it is too deep to fit.
@@ -429,7 +408,6 @@ export function planVillage(village: Village): VillagePlan {
   const heroLift = variant.lift;
   if (first) {
     board(first, hero, heroLift, variant.turn);
-    spot("board-0", "board", sentenceCase(first.caption), first.detail, hero);
   }
 
   // The second image, smaller and higher, laid over the main one's back
@@ -451,7 +429,6 @@ export function planVillage(village: Village): VillagePlan {
       heroLift + SECOND_RISE,
       variant.stackParallel ? variant.turn : !variant.turn,
     );
-    spot("board-1", "board", sentenceCase(second.caption), second.detail, area);
   }
 
   // Or each set where the variant says, at its own angle.
@@ -463,7 +440,6 @@ export function planVillage(village: Village): VillagePlan {
     const d = size.d * at.scale;
     const area = { c0: at.col - w / 2, c1: at.col + w / 2, r0: at.row - d / 2, r1: at.row + d / 2 };
     board(b, area, at.lift, false, (at.spin * Math.PI) / 180);
-    spot(`board-${i + 1}`, "board", sentenceCase(b.caption), b.detail, area);
   });
 
   // Or the rest beside it: a column to its right, centred on it, each one
@@ -484,7 +460,6 @@ export function planVillage(village: Village): VillagePlan {
       const c0 = Math.min(hero.c1 + SIDE_GAP + (i % 2) * 0.6, LOT - MARGIN - w);
       const area = { c0, c1: c0 + w, r0: r, r1: r + d };
       board(b, area, heroLift + SIDE_RISE * (i + 1), false);
-      spot(`board-${i + 1}`, "board", sentenceCase(b.caption), b.detail, area);
       r += d + SIDE_GAP;
     });
   }
@@ -502,19 +477,8 @@ export function planVillage(village: Village): VillagePlan {
   write(textCol, nameRow, name, nameSize, "accent", undefined, false, true);
   // The letters stand from `top` down to their baseline, with nothing below.
   const nameArea: Area = { c0: textCol, c1: textCol + nameW, r0: top, r1: nameRow };
-  spot(
-    "intro",
-    "intro",
-    village.name,
-    `${village.role} · ${village.dates} · ${village.place}`,
-    { c0: textCol, c1: textCol + nameW, r0: top, r1: nameRow + nameSize * 0.9 + 0.3 },
-    0.6,
-  );
 
-  // The facts, shown only once the chicken is inside (see villageDraw.ts),
-  // set large on the far side of the main image from where the chicken
-  // walks in: above it on screen. An image hides the floor behind it as far
-  // back as it floats high, so that floor counts as taken.
+  // The facts, shown only while the view is on the village (see World.tsx), set large on the far side of the main image from the lot's front: above it on screen. An image hides the floor behind it as far back as it floats high, so that floor counts as taken.
   const taken: Area[] = [nameArea];
   for (const solid of solids) {
     const b = solid.box;
@@ -528,15 +492,16 @@ export function planVillage(village: Village): VillagePlan {
   // bottom must sit higher on screen than the image's middle.
   const heroMid = { c: (hero.c0 + hero.c1) / 2, r: (hero.r0 + hero.r1) / 2 };
   const back = (hero.c1 - hero.c0 + hero.r1 - hero.r0) / 4 + heroLift + 2.5;
-  placeFacts(
+  const facts = placeFacts(
     village.facts,
     taken,
     others,
     { c: heroMid.c - back, r: heroMid.r - back },
     (box) => box.c1 + box.r1 <= heroMid.c + heroMid.r,
-  ).forEach(({ text, c, r, size, color }, i) => write(c, r, text, size, color, i));
+  );
+  facts.forEach(({ text, c, r, size, color }, i) => write(c, r, text, size, color, i));
 
-  // The chicken never walks under an image.
+  // Nothing stands under an image.
   const blocked = new Set<string>();
   for (const solid of solids) {
     const b = solid.box;
@@ -553,8 +518,6 @@ export function planVillage(village: Village): VillagePlan {
     row: or,
     flats,
     solids: sortBackToFront(solids),
-    spots,
-    plaza: place({ c0: MARGIN, c1: LOT - MARGIN, r0: hero.r1, r1: LOT }),
     blocked,
   };
 }
@@ -577,31 +540,4 @@ export function planAt(col: number, row: number) {
 export function isBlocked(col: number, row: number) {
   const plan = planAt(col, row);
   return plan ? plan.blocked.has(`${col},${row}`) : false;
-}
-
-/** What the chicken is beside on tile (col, row) of a village, if anything. */
-export function spotAt(plan: VillagePlan, col: number, row: number) {
-  const x = col + 0.5;
-  const y = row + 0.5;
-  let best: Spot | null = null;
-  let bestDistance = Infinity;
-  for (const spot of plan.spots) {
-    const dx = Math.max(spot.area.c0 - x, 0, x - spot.area.c1);
-    const dy = Math.max(spot.area.r0 - y, 0, y - spot.area.r1);
-    const distance = Math.hypot(dx, dy);
-    if (distance <= spot.reach && distance < bestDistance) {
-      best = spot;
-      bestDistance = distance;
-    }
-  }
-  return best;
-}
-
-export function onPlaza(plan: VillagePlan, col: number, row: number) {
-  return (
-    col >= plan.plaza.c0 &&
-    col < plan.plaza.c1 &&
-    row >= plan.plaza.r0 &&
-    row < plan.plaza.r1
-  );
 }

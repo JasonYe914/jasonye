@@ -5,11 +5,10 @@ import { PLANS } from "./villageLayout";
 
 /*
  * The world is finite: just big enough for the name and every village,
- * with a band of open floor round them to wander in. The chicken can't
- * step past its edge.
+ * with a band of open floor round them.
  *
  * Past that edge the floor carries on for a skirt wide enough that the
- * view, even pulled right back and following the chicken into a corner,
+ * view, even pulled right back into a corner,
  * never shows the empty space beyond the floor. Nothing is built past
  * the skirt, and the view can't go there.
  *
@@ -33,7 +32,7 @@ export const WORLD = {
 /**
  * Floor past the world's edge, in tiles. At least as far as the window
  * reaches from its centre at the overview's zoom (about 42 to 47 tiles,
- * depending on the screen's shape), so the view can follow the chicken
+ * depending on the screen's shape), so the view can go
  * right to the edge and still be all floor, and the overview isn't held
  * closer than it wants to be.
  */

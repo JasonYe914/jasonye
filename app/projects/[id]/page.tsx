@@ -22,7 +22,7 @@ const SHARE_IMAGE = {
   url: "/opengraph-image.jpg",
   width: 1200,
   height: 630,
-  alt: "Jason Ye's portfolio: a chicken on an isometric map, beside the name Jason Ye and landmarks for Queen's, Wayfinder, the V8 Engine and Playtoon",
+  alt: "Jason Ye's portfolio: an isometric map with the name Jason Ye and landmarks for Queen's, Wayfinder, the V8 Engine and Playtoon",
 };
 
 export function generateStaticParams() {

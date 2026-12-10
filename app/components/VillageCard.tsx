@@ -6,8 +6,8 @@ import { VILLAGES, villageById } from "./villages";
 import { villageStore } from "./villageStore";
 
 /**
- * The card for whatever the chicken is beside, and the full sheet for a
- * village once it is opened with E or a tap.
+ * Says which village the view is on, for screen readers, and shows the full
+ * sheet for a village once it is opened with a click, a tap or E.
  */
 export default function VillageCard() {
   const { focus, sheet } = useSyncExternalStore(
@@ -20,20 +20,12 @@ export default function VillageCard() {
   if (open) return <Sheet id={open.id} />;
 
   const village = focus ? villageById(focus.villageId) : null;
-  if (!focus || !village) return <div className="sr-only" aria-live="polite" />;
+  if (!village) return <div className="sr-only" aria-live="polite" />;
 
-  const title = focus.spot ? focus.spot.title : village.name;
-  const text = focus.spot
-    ? focus.spot.text
-    : focus.onPlaza
-      ? village.summary
-      : `${village.role} · ${village.dates}`;
-
-  // No card on screen: the landmark itself is enough, and E opens the
-  // details. Screen readers still hear where the chicken has arrived.
+  // No card on screen: the landmark itself is enough. Screen readers still hear which village is in view.
   return (
     <div className="sr-only" aria-live="polite">
-      {title}. {text}. Press E for details.
+      {village.name}. {village.role} · {village.dates}. Press E or click it for details.
     </div>
   );
 }
@@ -118,7 +110,7 @@ function Sheet({ id }: { id: string }) {
       )}
 
       <p className="village-sheet-hint">
-        <kbd>Esc</kbd> or any movement key to close
+        <kbd>Esc</kbd> to close
       </p>
     </aside>
   );

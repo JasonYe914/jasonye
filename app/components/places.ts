@@ -1,7 +1,7 @@
-import { cachedShadows, drawPlate, drawShadows, onPlate, plateBox, type PlateFills } from "./float";
+import { cachedShadows, drawPlate, drawShadows, onPlate, type PlateFills } from "./float";
 import { TILE_SIDE, project, type Box } from "./iso";
 import { stamp } from "./sprite";
-import type { Actor, VillageInk } from "./villageDraw";
+import type { VillageInk } from "./villageDraw";
 
 /*
  * Small places set into the open floor by hand: a beach volleyball court, a
@@ -256,7 +256,7 @@ function cardBox(place: Place): Box {
   };
 }
 
-// The whole patch is blocked, so the chicken never stands under a card.
+// The whole patch is blocked, so nothing stands under a card.
 const BLOCKED = new Set(
   PLACES.flatMap((place) => {
     const tiles: string[] = [];
@@ -289,16 +289,6 @@ export function placeMiddle(place: Place) {
     col: place.col + Math.floor(place.w / 2),
     row: place.row + Math.floor(place.d / 2),
   };
-}
-
-/** Whether the actor is on or right beside a place. */
-export function actorNear(place: Place, actor: Box) {
-  return (
-    actor.c1 >= place.col - 1.5 &&
-    actor.c0 <= place.col + place.w + 1.5 &&
-    actor.r1 >= place.row - 1.5 &&
-    actor.r0 <= place.row + place.d + 1.5
-  );
 }
 
 /** Every place overlapping the screen-space area. */
@@ -392,32 +382,8 @@ function drawCard(ctx: CanvasRenderingContext2D, place: Place, grow: number, ink
   });
 }
 
-/** Whether box a lies wholly behind box b, as seen by the camera. */
-function behind(a: Box, b: Box) {
-  return a.c1 <= b.c0 + 1e-6 || a.r1 <= b.r0 + 1e-6 || a.z1 <= b.z0 + 1e-6;
-}
-
-/**
- * The floating card. With an actor beside it, whichever of the two is
- * further back is drawn first.
- */
-export function drawPlaceSolids(
-  ctx: CanvasRenderingContext2D,
-  place: Place,
-  grow: number,
-  actor: Actor | null,
-  ink: VillageInk,
-) {
+/** The floating card. */
+export function drawPlaceSolids(ctx: CanvasRenderingContext2D, place: Place, grow: number, ink: VillageInk) {
   if (grow <= 0) return;
-  if (!actor) {
-    drawCard(ctx, place, grow, ink);
-    return;
-  }
-  const plate = plateBox(cardBox(place), place.lift);
-  const actorFirst = behind(actor.box, plate) && !behind(plate, actor.box);
-  if (!actorFirst) drawCard(ctx, place, grow, ink);
-  ctx.save();
-  actor.draw();
-  ctx.restore();
-  if (actorFirst) drawCard(ctx, place, grow, ink);
+  drawCard(ctx, place, grow, ink);
 }

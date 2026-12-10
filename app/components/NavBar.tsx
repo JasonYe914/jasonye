@@ -255,7 +255,7 @@ export default function NavBar() {
     setAboutOpen(false);
     setActive(id);
     // From a section, Home is back to the world just where it was left;
-    // from the world itself, it takes the chicken home to the name.
+    // from the world itself, it takes the view home to the name.
     // (Settings' "Back to start" always goes home.)
     if (id === "home" && !inSection) travelTo("home");
   }

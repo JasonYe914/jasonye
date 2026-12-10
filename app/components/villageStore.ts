@@ -1,18 +1,10 @@
-import type { Spot } from "./villageLayout";
-
 /*
- * What the chicken is near, shared between the canvas and the cards drawn
- * over it. The world writes; the cards read with useSyncExternalStore.
+ * Which village the view is on, and whose details are open, shared between
+ * the canvas and the cards drawn over it. The world writes; the cards read
+ * with useSyncExternalStore.
  */
 
-export type Focus = {
-  villageId: string;
-  /** The building it is beside, if any. */
-  spot: Spot | null;
-  onPlaza: boolean;
-  visited: number;
-  total: number;
-};
+export type Focus = { villageId: string };
 
 export type VillageState = {
   focus: Focus | null;
@@ -37,16 +29,8 @@ export const villageStore = {
     return () => listeners.delete(listener);
   },
   setFocus(focus: Focus | null) {
-    const now = state.focus;
-    const same =
-      now === focus ||
-      (now &&
-        focus &&
-        now.villageId === focus.villageId &&
-        now.spot?.id === focus.spot?.id &&
-        now.onPlaza === focus.onPlaza &&
-        now.visited === focus.visited);
-    if (!same) set({ focus });
+    if (state.focus?.villageId === focus?.villageId) return;
+    set({ focus });
   },
   openSheet(id: string) {
     if (state.sheet !== id) set({ sheet: id });
@@ -108,7 +92,7 @@ export function setWorldCovered(covered: boolean) {
   window.dispatchEvent(new CustomEvent<boolean>(WORLD_COVER_EVENT, { detail: covered }));
 }
 
-/** Fired on `window` to send the chicken to a village, or "home". */
+/** Fired on `window` to send the view to a village, or "home". */
 export const TRAVEL_EVENT = "world:travel";
 
 export function travelTo(id: string) {

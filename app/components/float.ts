@@ -5,15 +5,15 @@ import { HALF_H, HALF_W, TILE_SIDE, project, type Box } from "./iso";
  * hovering over its footprint, with a soft shadow on the floor beneath, like
  * cards laid out on a drafting table. Height survives only as hover: what
  * used to stand taller floats higher, and its shadow spreads wider and
- * fainter. The chicken is the one solid thing left in the world.
+ * fainter.
  *
- * The layouts still describe boxes, so collisions, spots and depth sorting
+ * The layouts still describe boxes, so collisions and depth sorting
  * keep working; the boxes are flattened only when drawn.
  */
 
 /** How thick a plate is, in tiles. Just enough to catch a crisp edge. */
 export const PLATE = 0.06;
-/** The chicken's height, which anything overhead must clear. */
+/** Boxes starting this high were overhead (a lintel, an awning), and float at least a little above it. */
 const CLEARANCE = 1.1;
 /** The highest anything floats. */
 const MAX_LIFT = 1.5;
@@ -23,8 +23,7 @@ const MIN_AREA = 0.05;
 /** How high a box's plate floats: taller boxes float higher. */
 export function liftFor(b: Box) {
   const lift = Math.min(0.18 + 0.32 * b.z1, MAX_LIFT);
-  // Anything that was overhead (a gate's lintel, a stall's awning) floats
-  // clear of the chicken, so it can walk beneath.
+  // Anything that was overhead (a gate's lintel, a stall's awning) floats higher than everything that stood.
   return b.z0 >= CLEARANCE ? Math.max(lift, CLEARANCE + 0.2) : lift;
 }
 

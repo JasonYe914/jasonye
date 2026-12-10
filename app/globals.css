@@ -25,13 +25,9 @@
   --floor-mark: #a3a3a3;
   /* The minimap's ground. */
   --map-floor: #fafafa;
-  /* The tile under the chicken: a step darker, with a crisp edge. */
+  /* The floor square under the pointer as it lifts: a step darker, with a crisp edge. */
   --tile-here: #ededed;
   --tile-here-edge: rgb(0 0 0 / 0.2);
-  /* The squares a walk will cross, shaded from far off to next to the
-     target. Kept as hex: the canvas blends between them. */
-  --route-far: #dbe4f7;
-  --route-near: #4c7bd9;
   --shadow: rgb(0 0 0 / 0.14);
   /* Under the floating landmarks: darker, since it is blurred wide. */
   --float-shadow: rgb(0 0 0 / 0.3);
@@ -86,12 +82,10 @@
   --floor-mark: #525252;
   /* Lifted a step above the floor, so the map reads as a panel. */
   --map-floor: #171717;
-  /* On near-black a darker tile would vanish, so this one is lifted
-     instead, which also gives the chicken's shadow something to fall on. */
+  /* On near-black a darker tile would vanish, so this one is lighter instead,
+     as if catching the light as it lifts. */
   --tile-here: #1f1f1f;
   --tile-here-edge: rgb(255 255 255 / 0.24);
-  --route-far: #18233a;
-  --route-near: #7096e1;
   --shadow: rgb(0 0 0 / 0.8);
   --float-shadow: rgb(0 0 0 / 0.95);
   /* A little lighter, so the letters glow on the dark floor. */
@@ -396,8 +390,8 @@ body {
 
 /* ---------- Villages ---------- */
 
-/* The card for whatever the chicken is beside. Bottom-left, clear of the
-   minimap in the bottom-right corner. */
+/* The card for the village in view. Bottom-left, clear of the minimap in
+   the bottom-right corner. */
 .village-card {
   position: fixed;
   left: 16px;
@@ -1714,7 +1708,7 @@ body {
 /* ---------- Controls guide ---------- */
 
 /* A strip of pictures, one word under each, shown once after the intro at
-   the top of the view, clear of the name, the chicken and the minimap. */
+   the top of the view, clear of the name and the minimap. */
 .guide {
   position: fixed;
   z-index: 36;
@@ -1768,18 +1762,6 @@ body {
   text-transform: uppercase;
   color: var(--muted);
 }
-/* W on top, then A S D, laid out like the keys. */
-.guide-wasd {
-  display: grid;
-  grid-template-columns: repeat(3, 22px);
-  gap: 3px;
-}
-.guide-wasd > :first-child {
-  grid-column: 2;
-}
-.guide-wasd > :nth-child(2) {
-  grid-column: 1;
-}
 .guide-key {
   display: grid;
   place-items: center;
@@ -1794,9 +1776,6 @@ body {
   font-size: 10.5px;
   font-weight: 600;
   color: var(--foreground);
-}
-.guide-key.is-wide {
-  min-width: 52px;
 }
 .guide-mouse {
   width: 34px;
