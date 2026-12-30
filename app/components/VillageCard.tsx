@@ -110,7 +110,7 @@ function Sheet({ id }: { id: string }) {
       )}
 
       <p className="village-sheet-hint">
-        <kbd>Esc</kbd> to close
+        <kbd>Esc</kbd> or any movement key to close
       </p>
     </aside>
   );

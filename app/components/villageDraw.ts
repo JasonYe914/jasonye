@@ -675,13 +675,52 @@ export function drawVillageFloors(
   ctx.restore();
 }
 
-/** Every plate, back to front and low to high. */
-export function drawVillageSolids(ctx: CanvasRenderingContext2D, plans: VillagePlan[], ink: VillageInk) {
+/** The chicken, as something to sort in among a village's buildings. */
+export type Actor = { box: Box; draw: () => void };
+
+/**
+ * Every plate, back to front and low to high. A village the chicken is in
+ * or near is sorted again with the chicken, so plates in front of it or
+ * above it hide it and those behind it don't. Returns whether the actor
+ * was drawn.
+ */
+export function drawVillageSolids(
+  ctx: CanvasRenderingContext2D,
+  plans: VillagePlan[],
+  ink: VillageInk,
+  actor: Actor | null,
+) {
+  let drawn = false;
   demoPlaying = false;
   ctx.save();
   ctx.strokeStyle = ink.edge;
   for (const plan of plans) {
-    for (const { solid } of platesOf(plan)) drawSolid(ctx, solid, plan, ink);
+    const near =
+      actor &&
+      !drawn &&
+      actor.box.c1 >= plan.col - 1 &&
+      actor.box.c0 <= plan.col + LOT + 1 &&
+      actor.box.r1 >= plan.row - 1 &&
+      actor.box.r0 <= plan.row + LOT + 1;
+    if (!near) {
+      for (const { solid } of platesOf(plan)) drawSolid(ctx, solid, plan, ink);
+      continue;
+    }
+    type Item = { box: Box; solid: Solid | null };
+    const items: Item[] = [...platesOf(plan)];
+    items.push({ box: actor.box, solid: null });
+    for (const item of sortBackToFront(items)) {
+      if (item.solid) {
+        drawSolid(ctx, item.solid, plan, ink);
+      } else {
+        ctx.save();
+        actor.draw();
+        ctx.restore();
+        ctx.strokeStyle = ink.edge;
+      }
+    }
+    drawn = true;
   }
   ctx.restore();
+  return drawn;
 }

@@ -1,9 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CHICKEN_SCALE, drawChicken } from "./chicken";
 import { INTRO_LANDED_EVENT, INTRO_SKIPPED_EVENT, intro } from "./introState";
 import { GALLERY_CLOSED_EVENT, projectsInUrl } from "./villageStore";
-import { GRID_TILES, HALF_H, HALF_W } from "./iso";
+import {
+  GRID_TILES,
+  HALF_H,
+  HALF_W,
+  TILE_SIDE,
+  squareCenter,
+  tileCenter,
+  type Direction,
+} from "./iso";
 import { HOME, drawName, findNameCells, fitZoom } from "./name";
 import { lowEndTouch, pixelRatio } from "./pixelRatio";
 import { readPalette, watchTheme, type Palette } from "./theme";
@@ -51,6 +60,22 @@ const NAME_HEADROOM_TILES = 2;
  */
 const CONTACT_SHADOW_PX = 140;
 const CONTACT_SHADOW_ALPHA = 0.14;
+/**
+ * The chicken lets go this long before the last piece of the name lands, so
+ * it touches down just after the name is whole.
+ */
+const CHICKEN_OVERLAP_MS = 400;
+/** How long the chicken takes to drop in from above the window. */
+const CHICKEN_FALL_MS = 800;
+/** The little hop it takes on landing. */
+const CHICKEN_HOP_MS = 340;
+const CHICKEN_HOP_PX = 12;
+/** Where the chicken stands, as World places it. */
+const CHICKEN_SPOT = tileCenter(0, 0);
+const CHICKEN_FACING: Direction = [0, 1];
+/** Size of the chicken's shadow on the ground, as drawn by drawChicken. */
+const SHADOW_RX = TILE_SIDE * 0.24 * CHICKEN_SCALE;
+const SHADOW_RY = TILE_SIDE * 0.14 * CHICKEN_SCALE;
 /** How long the overlay takes to fade once the floor is down. */
 const REVEAL_MS = 350;
 
@@ -333,7 +358,11 @@ function layFloor(
     nameMs = Math.max(nameMs, release + duration);
   }
 
-  return { tiles, settleMs: nameMs };
+  // Last of all, the chicken drops in onto its tile.
+  const chickenAt = nameMs - CHICKEN_OVERLAP_MS;
+  const chickenDrop = CHICKEN_SPOT.y - windowTop + TILE_SIDE * 1.5;
+  const settleMs = chickenAt + CHICKEN_FALL_MS + CHICKEN_HOP_MS;
+  return { tiles, settleMs, chickenAt, chickenDrop };
 }
 
 /**
@@ -361,6 +390,8 @@ function startLoader(canvas: HTMLCanvasElement, onLanded: () => void) {
   let tiles: Tile[] = [];
   let flush = emptyFlush();
   let settleMs = 0;
+  let chickenAt = 0;
+  let chickenDrop = 0;
   let colors: Palette = readPalette();
   let nameCells: [number, number][] | null = null;
   let frame = 0;
@@ -548,6 +579,40 @@ function startLoader(canvas: HTMLCanvasElement, onLanded: () => void) {
     }
     ctx.globalAlpha = 1;
 
+    // The chicken drops in last: it glides down like the name, its shadow
+    // gathering beneath it, then takes a little hop as it lands.
+    const sinceChicken = sinceSettle - chickenAt;
+    if (settleAt !== null && sinceChicken > 0) {
+      const fell = clamp01(sinceChicken / CHICKEN_FALL_MS);
+      const hopped = clamp01((sinceChicken - CHICKEN_FALL_MS) / CHICKEN_HOP_MS);
+      const lift =
+        chickenDrop * (1 - easeInOutCubic(fell)) +
+        CHICKEN_HOP_PX * Math.sin(Math.PI * hopped);
+      const { x, y } = CHICKEN_SPOT;
+
+      // Its floor square is shaded as it comes in to land, as World shades it.
+      const arriving = clamp01((fell - 0.6) / 0.4);
+      ctx.globalAlpha = arriving;
+      ctx.beginPath();
+      const square = squareCenter(0, 0);
+      diamond(ctx, square.x, square.y, GRID_TILES);
+      ctx.fillStyle = colors.here;
+      ctx.fill();
+      ctx.lineWidth = 1.25 / zoom;
+      ctx.strokeStyle = colors.hereEdge;
+      ctx.stroke();
+
+      ctx.globalAlpha = clamp01(1 - lift / chickenDrop);
+      ctx.beginPath();
+      const near = 0.4 + 0.6 * ctx.globalAlpha;
+      ctx.ellipse(x, y, SHADOW_RX * near, SHADOW_RY * near, 0, 0, Math.PI * 2);
+      ctx.fillStyle = colors.shadow;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      // Its own shadow is drawn above, so it can grow as the chicken nears.
+      drawChicken(ctx, x, y, CHICKEN_FACING, lift, "transparent");
+    }
+
     if (settleAt !== null && sinceSettle >= settleMs) {
       if (!landed) {
         landed = true;
@@ -579,7 +644,11 @@ function startLoader(canvas: HTMLCanvasElement, onLanded: () => void) {
     canvas.width = Math.round(window.innerWidth * dpr);
     canvas.height = Math.round(window.innerHeight * dpr);
     nameCells ??= findNameCells();
-    ({ tiles, settleMs } = layFloor(width, height, nameCells));
+    ({ tiles, settleMs, chickenAt, chickenDrop } = layFloor(
+      width,
+      height,
+      nameCells,
+    ));
     // New blocks for the new size: they settle into fresh paths.
     flush = emptyFlush();
     schedule();

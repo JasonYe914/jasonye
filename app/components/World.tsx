@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { drawChicken } from "./chicken";
 import {
   createFloor,
   drawFloor,
@@ -15,10 +16,21 @@ import {
   aimFloorLift,
   createFloorLift,
   drawFloorLift,
+  floorLiftAt,
   stepFloorLift,
 } from "./floorLift";
-import { HALF_H, HALF_W, project, tileCenter } from "./iso";
+import {
+  GRID_TILES,
+  HALF_H,
+  HALF_W,
+  project,
+  sameSquare,
+  squareCenter,
+  tileCenter,
+  type Direction,
+} from "./iso";
 import { INTRO_LANDED_EVENT, INTRO_SKIPPED_EVENT, intro } from "./introState";
+import { drawKeyHints } from "./keyHints";
 import { drawMinimap, mapFrame, mapToWorld, type MapFrame } from "./minimap";
 import { HOME, NAME_TILES, drawName, fitZoom, overviewZoom } from "./name";
 import { blockedAt } from "./obstacles";
@@ -31,6 +43,7 @@ import {
   updateMinis,
   type Mini,
 } from "./minis";
+import { shortestPath, type Cell } from "./pathfinding";
 import {
   drawPlaceFloor,
   drawPlaceSolids,
@@ -39,7 +52,7 @@ import {
   type Place,
 } from "./places";
 import { drawProp, propAtPoint, propsIn } from "./props";
-import { readPalette, watchTheme, type Palette } from "./theme";
+import { mixHex, readPalette, watchTheme, type Palette } from "./theme";
 import {
   boardFloorAt,
   drawVillageFloors,
@@ -65,13 +78,40 @@ import {
   villageStore,
 } from "./villageStore";
 
+/** How long one step between tiles takes. */
+const STEP_MS = 225;
+/**
+ * How long the view takes to drift to where it is going. Each step while
+ * walking starts a fresh drift from wherever the view is, so it glides
+ * along behind the chicken rather than lurching.
+ */
+const PAN_MS = 650;
+/**
+ * While Space is held the view chases the chicken, closing the gap with
+ * this time constant: it catches up in about a third of a second from
+ * wherever it was, then trails a walking chicken by a fraction of a tile.
+ */
+const CHASE_MS = 90;
 /** How long a new block takes to rise out of the fog. */
 const RISE_MS = 600;
 /** How far below the floor a new block starts. */
 const RISE_PX = 48;
 /** Height of a block's side, which only shows while the block is rising. */
 const LIP = 5;
-/** Wait after the intro hands over before the props pop up and the world takes input. */
+/**
+ * The chicken roams freely within this share of the way from the middle of
+ * the view to the window edge. Past it, the view follows, moving only as
+ * far as it must to keep the chicken inside. Somewhere between the middle
+ * and the edge, so new floor rises in ahead of the chicken without the view
+ * moving while it is still near the middle.
+ */
+const FOLLOW_ZONE = 0.6;
+const HOP_PX = 12;
+/** How far each wing swings at the top of a flap, in degrees. */
+const FLAP_DEG = 35;
+/** How many flaps the wings make during one step. */
+const FLAPS_PER_STEP = 2;
+/** Wait after the intro hands over before the props pop up, the key hints show and the world takes input. */
 const HANDOVER_MS = 250;
 /** How long a prop takes to pop up out of the floor. */
 const PROP_POP_MS = 480;
@@ -141,11 +181,20 @@ const COVER_FADE_MS = 260;
 const risen = new Set<number>();
 
 /**
- * Where the view was when the world was last taken down (on leaving for a
- * project's page), so coming back opens right there rather than at the
- * name. Only a reload clears it.
+ * Where the chicken and the view were when the world was last taken down
+ * (on leaving for a project's page), so coming back opens right there
+ * rather than at the name. Only a reload clears it.
  */
-let savedView: { x: number; y: number; wheelScale: number } | null = null;
+let savedView: {
+  col: number;
+  row: number;
+  facing: Direction;
+  following: boolean;
+  /** Where the view was centred, or heading. */
+  x: number;
+  y: number;
+  wheelScale: number;
+} | null = null;
 
 /**
  * A press that strays less than this many window pixels is a click (mouse)
@@ -155,6 +204,44 @@ let savedView: { x: number; y: number; wheelScale: number } | null = null;
 const CLICK_SLOP = 4;
 const TAP_SLOP = 10;
 const TAP_MS = 500;
+
+/** How many tiles a path may stray past the box round its two ends. */
+const PATH_MARGIN = 16;
+/**
+ * A right-click on something solid walks to the nearest open tile instead:
+ * looked for this many tiles round the click, trying at most this many.
+ */
+const OPEN_REACH = 10;
+const OPEN_TRIES = 12;
+/** How long the cross on an unreachable tile stays before it fades. */
+const NO_PATH_MS = 700;
+/**
+ * How much bigger the no-way-there cross is drawn
+ * than one tile would suggest, to match the floor's 2 × 2 tile squares.
+ */
+const MARKER_SCALE = 2;
+
+// On screen: W = up-right, A = up-left, S = down-left, D = down-right.
+// The arrow keys do the same as the letters in their places on the keyboard.
+// Keys are matched lower-cased, so "ArrowUp" is "arrowup".
+const KEY_DIRECTIONS: Record<string, Direction> = {
+  w: [0, -1],
+  a: [-1, 0],
+  s: [0, 1],
+  d: [1, 0],
+  arrowup: [0, -1],
+  arrowleft: [-1, 0],
+  arrowdown: [0, 1],
+  arrowright: [1, 0],
+};
+
+/** The key that steps (dc, dr), so a path is walked the same way the keys walk. */
+const STEP_KEYS: Record<string, string> = {
+  "0,-1": "w",
+  "-1,0": "a",
+  "0,1": "s",
+  "1,0": "d",
+};
 
 type Bounds = { x0: number; x1: number; y0: number; y1: number };
 
@@ -180,6 +267,20 @@ function easeOutBack(t: number) {
 
 /** The minimap's canvas and the coordinates shown under it. */
 type MapParts = { canvas: HTMLCanvasElement; coords: HTMLElement };
+
+/** Adds one block's top face to the current path, or `size` tiles' worth. */
+function diamond(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size = 1,
+) {
+  ctx.moveTo(x, y - HALF_H * size);
+  ctx.lineTo(x + HALF_W * size, y);
+  ctx.lineTo(x, y + HALF_H * size);
+  ctx.lineTo(x - HALF_W * size, y);
+  ctx.closePath();
+}
 
 /**
  * Runs the scene on a canvas. The floor is a cached pattern fill (see
@@ -224,9 +325,13 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   };
   /** How far the wheel has zoomed from the settled view; 1 is none. */
   let wheelScale = 1;
+  /** The tiles still to walk on a clicked route, next first. */
+  let route: Cell[] = [];
+  /** The tile last clicked, for its marker. */
+  let goal: (Cell & { at: number; reachable: boolean }) | null = null;
   /** The little Claudes hopping about. */
   const minis: Mini[] = [];
-  /** The village whose lot the view is centred on, if any: its facts show, and E opens its details. */
+  /** The village the chicken is in (the one in view once panned away from it), if any: its facts show, and E opens its details. */
   let inVillage: VillagePlan | null = null;
   /**
    * Villages whose facts are fading in or shown (`on`), or fading out from
@@ -245,8 +350,38 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   let coveredAt: number | null = isWorldCovered() ? -Infinity : null;
   /** The settled floor's cached path. */
   const floor = createFloor();
-  // The view opens on the name.
-  const camera = { x: HOME.x, y: HOME.y };
+  // The view opens on the name, with the chicken standing beside it.
+  const camera = {
+    x: HOME.x,
+    y: HOME.y,
+    fromX: HOME.x,
+    fromY: HOME.y,
+    toX: HOME.x,
+    toY: HOME.y,
+    panStart: -Infinity,
+    panning: false,
+  };
+  /** Whether the view keeps up with the chicken: until the visitor pans it away. */
+  let following = true;
+  const chicken = {
+    col: 0,
+    row: 0,
+    fromCol: 0,
+    fromRow: 0,
+    facing: KEY_DIRECTIONS.s,
+    moveStart: -Infinity,
+  };
+  // Movement keys currently held, most recent last, plus one tapped mid-step.
+  const held: string[] = [];
+  // The movement keys, painted around the chicken once the intro is over
+  // and cleared away as soon as it takes its first step.
+  const hints = {
+    anchor: null as { col: number; row: number } | null,
+    shownAt: 0,
+    hiddenAt: null as number | null,
+  };
+  let hintInk = "";
+  let queued: string | null = null;
   /** The tile the props ripple out from as they pop up: the middle of the name. */
   const homeTile = tileAtWorld(HOME.x, HOME.y);
   /**
@@ -259,11 +394,16 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
    * to 1, and when the slide last moved and last dropped blocks.
    */
   const edge = { x: 0, y: 0, last: 0, culled: 0 };
+  /**
+   * Space held: the view is locked on the chicken, and when it last moved.
+   * Released, the view stays where it is and the usual following resumes.
+   */
+  const chase = { held: false, last: 0 };
   /** Easing the minimap out on hover and back: 0 is at rest, 1 pulled back. */
   const mapHover = { from: 0, to: 0, at: -Infinity };
   /** The minimap's framing as a drag on it began, kept for the drag. */
   let mapDrag: { frame: MapFrame; pointer: number } | null = null;
-  /** A phone or tablet, where new floor appears at once rather than rising as the view slides. */
+  /** A phone or tablet: no keys to hint at, and new floor appears at once rather than rising as the view slides. */
   const touchScreen = window.matchMedia("(pointer: coarse)");
   /** The mouse button or fingers pressed on the world, by pointer id: where each was last seen. */
   const presses = new Map<number, { x: number; y: number }>();
@@ -288,6 +428,15 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
       x1: cx + width / 2 + HALF_W,
       y0: cy - height / 2 - HALF_H - LIP,
       y1: cy + height / 2 + HALF_H,
+    };
+  }
+
+  function union(a: Bounds, b: Bounds): Bounds {
+    return {
+      x0: Math.min(a.x0, b.x0),
+      x1: Math.max(a.x1, b.x1),
+      y0: Math.min(a.y0, b.y0),
+      y1: Math.max(a.y1, b.y1),
     };
   }
 
@@ -434,6 +583,43 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     if (dropped) floorChanged(floor);
   }
 
+  /**
+   * Starts drifting the view to centre on `target`, by default the chicken.
+   * Blocks are added for the whole stretch the view will sweep across,
+   * timed so the nearest rise first, and anything already out of sight is
+   * dropped.
+   */
+  function recenter(
+    now: number,
+    wanted = tileCenter(chicken.col, chicken.row),
+  ) {
+    const [w, h] = targetView();
+    const target = clampToWorld(wanted.x, wanted.y, w, h);
+    const oldView = viewBounds(camera.toX, camera.toY);
+
+    camera.fromX = camera.x;
+    camera.fromY = camera.y;
+    camera.toX = target.x;
+    camera.toY = target.y;
+    camera.panStart = now;
+    camera.panning = true;
+
+    const sweep = union(
+      viewBounds(camera.x, camera.y),
+      viewBounds(target.x, target.y),
+    );
+    cull(sweep);
+    fill(sweep, now, (x, y) => {
+      // A phone can't keep up with blocks rising while the view moves.
+      if (touchScreen.matches) return -Infinity;
+      const beyond = Math.hypot(
+        Math.max(oldView.x0 - x, x - oldView.x1, 0),
+        Math.max(oldView.y0 - y, y - oldView.y1, 0),
+      );
+      return Math.min(beyond * 0.8, 350) + Math.random() * 120;
+    });
+  }
+
   /** The zoom at which a village fits the window. */
   function villageZoom() {
     return Math.max(
@@ -486,11 +672,108 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     return { x: middle.x, y: middle.y - VILLAGE_LIFT };
   }
 
-  /** Finds the village the view is centred on, for its facts and for E, and tells the cards. */
+  /**
+   * Finds the village the chicken is in, or the one in the middle of the view
+   * once panned away, for its facts and for E, and tells the cards.
+   */
   function updateFocus() {
-    const centre = tileAtWorld(camera.x, camera.y);
-    inVillage = planAt(centre.col, centre.row);
+    const at = following ? chicken : tileAtWorld(camera.x, camera.y);
+    inVillage = planAt(at.col, at.row);
     villageStore.setFocus(inVillage ? { villageId: inVillage.village.id } : null);
+  }
+
+  /**
+   * The view stays put while the chicken is near the middle. Once it
+   * strays further, the view shifts just enough to keep it in that zone,
+   * about a tile per step, and the floor fills in along the leading edge.
+   */
+  function follow(now: number, w = width, h = height) {
+    const at = tileCenter(chicken.col, chicken.row);
+    const over = (offset: number, reach: number) =>
+      Math.sign(offset) * Math.max(0, Math.abs(offset) - reach);
+    const shiftX = over(at.x - camera.toX, (w / 2) * FOLLOW_ZONE);
+    const shiftY = over(at.y - camera.toY, (h / 2) * FOLLOW_ZONE);
+    if (shiftX !== 0 || shiftY !== 0) {
+      recenter(now, { x: camera.toX + shiftX, y: camera.toY + shiftY });
+    }
+  }
+
+  /**
+   * Where the view centres to sit on the chicken as drawn now, part-way
+   * through its step, kept where the window stays over the world.
+   */
+  function chickenAt(now: number) {
+    const moved = progress(chicken.moveStart, animated(STEP_MS), now);
+    const at = project(
+      chicken.fromCol + (chicken.col - chicken.fromCol) * moved + 0.5,
+      chicken.fromRow + (chicken.row - chicken.fromRow) * moved + 0.5,
+    );
+    const [w, h] = targetView();
+    return clampToWorld(at.x, at.y, w, h);
+  }
+
+  /** Whether Space is held and the view still has catching up to do. */
+  function chasing(now: number) {
+    if (!chase.held) return false;
+    const at = chickenAt(now);
+    return Math.hypot(at.x - camera.x, at.y - camera.y) > 0.25;
+  }
+
+  /** Takes one step, or turns to face what blocks it; false if it could not move. */
+  function step(facing: Direction, now: number) {
+    // It has found the keys, so the hints can go.
+    if (hints.anchor && hints.hiddenAt === null) hints.hiddenAt = now;
+
+    // Buildings and props are solid: the chicken turns to face one but
+    // stays put.
+    const nextCol = chicken.col + facing[0];
+    const nextRow = chicken.row + facing[1];
+    if (blockedAt(nextCol, nextRow)) {
+      if (chicken.facing !== facing) {
+        chicken.facing = facing;
+        chicken.fromCol = chicken.col;
+        chicken.fromRow = chicken.row;
+      }
+      return false;
+    }
+
+    const left = planAt(chicken.col, chicken.row);
+    chicken.fromCol = chicken.col;
+    chicken.fromRow = chicken.row;
+    chicken.col = nextCol;
+    chicken.row = nextRow;
+    chicken.facing = facing;
+    chicken.moveStart = now;
+
+    // Held on the chicken with Space, the view is already taken care of.
+    if (!following || chase.held) return true;
+    // Arriving in a village frames the whole of it, unless the chicken is
+    // only crossing it on a route, or the wheel has zoomed in past it.
+    const plan = planAt(chicken.col, chicken.row);
+    const passingThrough = goal?.reachable === true && planAt(goal.col, goal.row) !== plan;
+    if (plan && plan !== left && !passingThrough && settledZoom() <= villageZoom() + 1e-3) {
+      recenter(now, villageFrame(plan));
+    } else {
+      follow(now);
+    }
+    return true;
+  }
+
+  /** Keeps walking while a key is held, takes a step tapped mid-stride, or goes on along the route. */
+  function stepChicken(now: number) {
+    if (now - chicken.moveStart < STEP_MS) return;
+    const key = held.at(-1) ?? queued;
+    queued = null;
+    if (key) step(KEY_DIRECTIONS[key], now);
+    else if (route.length > 0) {
+      const next = route[0];
+      const facing =
+        KEY_DIRECTIONS[
+          STEP_KEYS[`${next.col - chicken.col},${next.row - chicken.row}`]
+        ];
+      if (facing && step(facing, now)) route.shift();
+      else cancelRoute();
+    }
   }
 
   /** How shown line `line` of a village's facts is, from 0 to 1. */
@@ -532,8 +815,17 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
 
   function draw(now: number) {
     frame = 0;
-    updateMinis(minis, now, blockedAt);
-    stepEdgeScroll(now);
+    stepChicken(now);
+    updateMinis(
+      minis,
+      now,
+      (col, row) =>
+        blockedAt(col, row) || (col === chicken.col && row === chicken.row),
+    );
+    // Holding the chicken in view with Space wins over edge scrolling.
+    if (chase.held) stepChase(now);
+    else stepEdgeScroll(now);
+    stepPan(now);
     stepZoom(now);
     // Whatever moved the view, the window stays wholly over the world.
     const kept = clampToWorld(camera.x, camera.y, width, height);
@@ -564,6 +856,51 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
       colors,
     };
     const rising = drawFloor(ctx, floor, tiles, floorFrame);
+
+    if (
+      goal &&
+      (goal.reachable
+        ? route.length === 0 && now - chicken.moveStart >= STEP_MS
+        : now - goal.at >= NO_PATH_MS)
+    ) {
+      goal = null;
+    }
+    if (goal?.reachable) {
+      // The route lies just above the floor, under everything else: the
+      // villages, the places, the name and the chicken are all drawn after.
+      // The marker fills the whole floor square clicked.
+      const square = squareCenter(goal.col, goal.row);
+      ctx.save();
+      // Every floor square the route crosses is filled in, leaving out
+      // the chicken's own square and the target's. The shade runs from
+      // routeFar to routeNear as the squares near the target.
+      const squares: Cell[] = [];
+      let last = { col: chicken.col, row: chicken.row };
+      for (const cell of route) {
+        const skip =
+          sameSquare(last.col, last.row, cell.col, cell.row) ||
+          sameSquare(goal.col, goal.row, cell.col, cell.row);
+        last = cell;
+        if (!skip) squares.push(cell);
+      }
+      squares.forEach((cell, i) => {
+        const c = squareCenter(cell.col, cell.row);
+        ctx.fillStyle = mixHex(
+          colors.routeFar,
+          colors.routeNear,
+          (i + 1) / (squares.length + 1),
+        );
+        ctx.beginPath();
+        diamond(ctx, c.x, c.y, GRID_TILES);
+        ctx.fill();
+      });
+      // The target itself takes the nearest shade.
+      ctx.fillStyle = colors.routeNear;
+      ctx.beginPath();
+      diamond(ctx, square.x, square.y, GRID_TILES);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Villages: their plazas, roads, plaques and painted words lie on the
     // floor; their pictures float, and are drawn last.
@@ -611,7 +948,78 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     }
     for (const [place, grow] of places) drawPlaceFloor(ctx, place, grow, ink);
 
+    // The floor square the chicken stands in is shaded, and outlined so it
+    // still shows on the letters. When a step crosses into the next square,
+    // the shade passes over to it mid-step.
+    const moved = progress(chicken.moveStart, animated(STEP_MS), now);
+    const from = squareCenter(chicken.fromCol, chicken.fromRow);
+    const to = squareCenter(chicken.col, chicken.row);
+    const standing: [{ x: number; y: number }, number][] = sameSquare(
+      chicken.fromCol,
+      chicken.fromRow,
+      chicken.col,
+      chicken.row,
+    )
+      ? [[to, 1]]
+      : [
+          [from, 1 - moved],
+          [to, moved],
+        ];
+    for (const [tile, alpha] of standing) {
+      if (alpha <= 0) continue;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      diamond(ctx, tile.x, tile.y, GRID_TILES);
+      ctx.fillStyle = colors.here;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
     drawName(ctx, colors);
+
+    ctx.lineWidth = 1.25 / zoom;
+    ctx.strokeStyle = colors.hereEdge;
+    for (const [tile, alpha] of standing) {
+      if (alpha <= 0) continue;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      diamond(ctx, tile.x, tile.y, GRID_TILES);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    if (goal && !goal.reachable) {
+      // The cross for no way there sits on the clicked tile itself.
+      const g = tileCenter(goal.col, goal.row);
+      ctx.save();
+      ctx.globalAlpha = 1 - progress(goal.at, NO_PATH_MS, now);
+      ctx.lineWidth = 3 / zoom;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = colors.strong;
+      const dx = HALF_W * 0.35 * MARKER_SCALE;
+      const dy = HALF_H * 0.35 * MARKER_SCALE;
+      ctx.beginPath();
+      ctx.moveTo(g.x - dx, g.y - dy);
+      ctx.lineTo(g.x + dx, g.y + dy);
+      ctx.moveTo(g.x + dx, g.y - dy);
+      ctx.lineTo(g.x - dx, g.y + dy);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    let hinting = false;
+    if (hints.anchor) {
+      hinting = drawKeyHints(
+        ctx,
+        hints.anchor.col,
+        hints.anchor.row,
+        now - hints.shownAt,
+        hints.hiddenAt === null ? null : now - hints.hiddenAt,
+        { cap: colors.here, capEdge: colors.hereEdge, ink: hintInk },
+        !reducedMotion.matches,
+      );
+      if (!hinting) hints.anchor = null;
+    }
 
     // Right after everything lying on the floor, which it copies to lift, and before anything standing on or floating over it.
     aimLift();
@@ -619,15 +1027,63 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     drawFloorLift(ctx, floorLift, floorFrame, colors);
 
     drawStanding(view, places, popGrow, now, scale);
+
+    // In grid space, the chicken takes up the middle of its tile.
+    const midCol =
+      chicken.fromCol + (chicken.col - chicken.fromCol) * moved + 0.5;
+    const midRow =
+      chicken.fromRow + (chicken.row - chicken.fromRow) * moved + 0.5;
+    // It stands on its floor square, lifted or not.
+    const fromLift = floorLiftAt(floorLift, { col: chicken.fromCol, row: chicken.fromRow });
+    const toLift = floorLiftAt(floorLift, chicken);
+    const chickenX = from.x + (to.x - from.x) * moved;
+    const chickenY = from.y + (to.y - from.y) * moved - (fromLift + (toLift - fromLift) * moved);
+    const paintChicken = () =>
+      drawChicken(
+        ctx,
+        chickenX,
+        chickenY,
+        chicken.facing,
+        Math.sin(Math.PI * moved) * animated(HOP_PX),
+        colors.shadow,
+        moved >= 1
+          ? 0
+          : -Math.sin(2 * Math.PI * (FLAPS_PER_STEP / 2) * moved) *
+              animated((FLAP_DEG * Math.PI) / 180),
+        // The rest of the walk (squash, waddle, feet) goes when motion is off.
+        animated(1) > 0 ? moved : undefined,
+      );
+    const actor = {
+      box: {
+        c0: midCol - 0.3,
+        c1: midCol + 0.3,
+        r0: midRow - 0.3,
+        r1: midRow + 0.3,
+        z0: 0,
+        z1: 1.1,
+      },
+      draw: paintChicken,
+    };
     ctx.lineWidth = 1 / zoom;
-    drawVillageSolids(ctx, villages, ink);
+    const sorted = drawVillageSolids(ctx, villages, ink, actor);
+    // Clear of every village, so not yet drawn among one's pictures.
+    if (!sorted) paintChicken();
 
     drawMap(now);
     showCoords();
 
+    const walking = now - chicken.moveStart < STEP_MS;
     const busy =
       rising ||
+      camera.panning ||
       zooming.active ||
+      walking ||
+      hinting ||
+      held.length > 0 ||
+      queued !== null ||
+      route.length > 0 ||
+      goal !== null ||
+      chasing(now) ||
       popping ||
       lifting ||
       tilting ||
@@ -640,6 +1096,36 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     if (busy) schedule();
   }
 
+  /** Eases the view on along its drift. */
+  function stepPan(now: number) {
+    if (!camera.panning) return;
+    const t = progress(camera.panStart, animated(PAN_MS), now);
+    // Eases out only: a drift restarted mid-way carries straight on
+    // instead of stalling and starting up again.
+    const eased = easeOutCubic(t);
+    camera.x = camera.fromX + (camera.toX - camera.fromX) * eased;
+    camera.y = camera.fromY + (camera.toY - camera.fromY) * eased;
+    // A zoom mid-drift can show more than the drift filled.
+    fill(viewBounds(camera.x, camera.y), now, () => 0);
+    if (t < 1) return;
+    camera.panning = false;
+    if (!zooming.active) cull(viewBounds(camera.toX, camera.toY));
+  }
+
+  /**
+   * Closes on the chicken where it is drawn, part-way through its step, so
+   * the view glides with it instead of hopping tile to tile.
+   */
+  function stepChase(now: number) {
+    const dt = chase.last ? Math.min(50, now - chase.last) : 16;
+    chase.last = now;
+    const at = chickenAt(now);
+    const k = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / CHASE_MS);
+    if (Math.hypot(at.x - camera.x, at.y - camera.y) > 0.25) {
+      panTo(camera.x + (at.x - camera.x) * k, camera.y + (at.y - camera.y) * k, now);
+    }
+  }
+
   /** Eases the zoom on, filling in floor as the view widens. */
   function stepZoom(now: number) {
     if (!zooming.active) return;
@@ -649,7 +1135,7 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     fill(viewBounds(camera.x, camera.y), now, () => 0);
     if (t < 1) return;
     zooming.active = false;
-    cull(viewBounds(camera.x, camera.y));
+    if (!camera.panning) cull(viewBounds(camera.x, camera.y));
   }
 
   /** Slides the view while the mouse pushes at the minimap's edge. */
@@ -660,6 +1146,7 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     }
     const dt = edge.last ? Math.min(50, now - edge.last) : 16;
     edge.last = now;
+    following = false;
     const distance = (EDGE_SPEED / zoom) * (dt / 1000);
     panTo(camera.x + edge.x * distance, camera.y + edge.y * distance, now);
   }
@@ -703,7 +1190,11 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   function drawMap(now: number) {
     if (!mapCtx) return;
     const hover = mapHoverAt(now);
-    const key = `${camera.x.toFixed(1)}|${camera.y.toFixed(1)}|${width}|${height}|${pixelRatio()}|${hover.toFixed(3)}`;
+    // The middle of the chicken's tile, gliding along with it mid-step.
+    const moved = progress(chicken.moveStart, animated(STEP_MS), now);
+    const chickenCol = chicken.fromCol + (chicken.col - chicken.fromCol) * moved + 0.5;
+    const chickenRow = chicken.fromRow + (chicken.row - chicken.fromRow) * moved + 0.5;
+    const key = `${camera.x.toFixed(1)}|${camera.y.toFixed(1)}|${width}|${height}|${pixelRatio()}|${chickenCol.toFixed(3)}|${chickenRow.toFixed(3)}|${chicken.facing}|${hover.toFixed(3)}`;
     if (key === shownMap.key && colors === shownMap.colors) return;
     shownMap.key = key;
     shownMap.colors = colors;
@@ -715,18 +1206,20 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
         cameraY: camera.y,
         viewWidth: width,
         viewHeight: height,
+        chickenCol,
+        chickenRow,
+        facing: chicken.facing,
         viewAlpha: 0.55 + 0.45 * hover,
       },
       colors,
     );
   }
 
-  /** Shows the tile at the middle of the view in the minimap's corner. */
+  /** Shows the chicken's tile in the minimap's corner. */
   function showCoords() {
-    const centre = tileAtWorld(camera.x, camera.y);
-    // x runs east, y runs north, matching the map's orientation.
-    const x = centre.col;
-    const y = -centre.row || 0;
+    // x runs east (D), y runs north (W), matching the map's orientation.
+    const x = chicken.col;
+    const y = -chicken.row || 0;
     const coords = `${x},${y}`;
     if (coords === shownCoords) return;
     shownCoords = coords;
@@ -737,7 +1230,7 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
       return element;
     };
     map.coords.replaceChildren(label("X"), value(x), " ", label("Y"), value(y));
-    map.coords.setAttribute("aria-label", `View position: x ${x}, y ${y}`);
+    map.coords.setAttribute("aria-label", `Chicken position: x ${x}, y ${y}`);
   }
 
   /** The world point the pictures tip towards: under the mouse, unless it is away or dragging the view. */
@@ -783,6 +1276,7 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   function onCover(event: Event) {
     if ((event as CustomEvent<boolean>).detail) {
       coveredAt = performance.now();
+      releaseKeys();
     } else {
       coveredAt = null;
       schedule();
@@ -799,8 +1293,9 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   function panTo(toX: number, toY: number, now: number) {
     const [w, h] = targetView();
     const { x, y } = clampToWorld(toX, toY, w, h);
-    camera.x = x;
-    camera.y = y;
+    camera.panning = false;
+    camera.x = camera.fromX = camera.toX = x;
+    camera.y = camera.fromY = camera.toY = y;
     fill(viewBounds(x, y), now, touchScreen.matches ? () => -Infinity : () => 0);
     if (now - edge.culled > EDGE_CULL_MS) {
       edge.culled = now;
@@ -917,6 +1412,7 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   function mapDragTo(event: PointerEvent) {
     if (!mapDrag || event.pointerId !== mapDrag.pointer) return;
     const at = mapPoint(mapDrag.frame, event.clientX, event.clientY);
+    following = false;
     panTo(at.x, at.y, performance.now());
   }
 
@@ -956,6 +1452,94 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     };
   }
 
+  /** Stops walking a route, and clears its marker unless it is a cross. */
+  function cancelRoute() {
+    route = [];
+    if (goal?.reachable) goal = null;
+  }
+
+  /** Walks to the floor under world point `point`, or under the picture there. */
+  function walkToward(point: { x: number; y: number }) {
+    const onBoard = boardFloorAt(visiblePlans(viewBounds(camera.x, camera.y)), point);
+    if (onBoard) {
+      walkTo({ col: Math.floor(onBoard.col), row: Math.floor(onBoard.row) }, onBoard);
+    } else {
+      const tile = tileAtWorld(point.x, point.y);
+      walkTo(tile, { col: tile.col + 0.5, row: tile.row + 0.5 });
+    }
+  }
+
+  /** The path from the chicken to `target`, or null if there is none. */
+  function pathTo(target: Cell) {
+    const start = { col: chicken.col, row: chicken.row };
+    return shortestPath(
+      start,
+      target,
+      {
+        c0: Math.min(start.col, target.col) - PATH_MARGIN,
+        c1: Math.max(start.col, target.col) + PATH_MARGIN + 1,
+        r0: Math.min(start.row, target.row) - PATH_MARGIN,
+        r1: Math.max(start.row, target.row) + PATH_MARGIN + 1,
+      },
+      blockedAt,
+    );
+  }
+
+  /**
+   * The chicken walks to `target` by the shortest way round what blocks.
+   * If `target` itself is blocked, it heads for the open tile nearest
+   * `aim` (the grid point clicked) that it can reach instead.
+   */
+  function walkTo(target: Cell, aim?: { col: number; row: number }) {
+    let goalTile = target;
+    let path: Cell[] | null;
+    if (blockedAt(target.col, target.row) && aim) {
+      path = null;
+      for (const tile of openTilesNear(aim)) {
+        path = pathTo(tile);
+        if (path) {
+          goalTile = tile;
+          break;
+        }
+      }
+    } else {
+      path = pathTo(target);
+    }
+    // A click made after panning away from the chicken leaves the view alone.
+    following = onScreen(tileCenter(chicken.col, chicken.row));
+    releaseKeys();
+    route = path ?? [];
+    goal = { ...goalTile, at: performance.now(), reachable: path !== null };
+    schedule();
+  }
+
+  /**
+   * Open tiles near grid point `aim`, nearest first: within OPEN_REACH
+   * tiles, and at most OPEN_TRIES of them, since each is tried as a path.
+   */
+  function openTilesNear(aim: { col: number; row: number }) {
+    const tiles: (Cell & { d: number })[] = [];
+    const c0 = Math.floor(aim.col);
+    const r0 = Math.floor(aim.row);
+    for (let dc = -OPEN_REACH; dc <= OPEN_REACH; dc++) {
+      for (let dr = -OPEN_REACH; dr <= OPEN_REACH; dr++) {
+        const col = c0 + dc;
+        const row = r0 + dr;
+        if (blockedAt(col, row)) continue;
+        tiles.push({ col, row, d: Math.hypot(col + 0.5 - aim.col, row + 0.5 - aim.row) });
+      }
+    }
+    return tiles
+      .sort((a, b) => a.d - b.d)
+      .slice(0, OPEN_TRIES)
+      .map(({ col, row }) => ({ col, row }));
+  }
+
+  /** Whether world point `point` is within the window. */
+  function onScreen(point: { x: number; y: number }) {
+    return Math.abs(point.x - camera.x) < width / 2 && Math.abs(point.y - camera.y) < height / 2;
+  }
+
   /** Scrolling zooms the view in or out about its centre. */
   function onWheel(event: WheelEvent) {
     event.preventDefault();
@@ -975,34 +1559,28 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     else zoomBy(factor, ZOOM_MS / 2);
   }
 
-  /** The window lost focus: stop sliding. */
-  function onBlur() {
-    setEdge(0, 0);
-  }
-
   /** Shows `cursor` over the world, unless it already is. */
   function setCursor(cursor: string) {
     if (canvas.style.cursor !== cursor) canvas.style.cursor = cursor;
   }
 
-  /** The village under world point `point`: one of its pictures, or its lot's floor. */
-  function villageAt(point: { x: number; y: number }) {
+  /** The village whose picture is at world point `point`, if any. */
+  function pictureAt(point: { x: number; y: number }) {
     const board = boardFloorAt(visiblePlans(viewBounds(camera.x, camera.y)), point);
-    if (board) return planAt(Math.floor(board.col), Math.floor(board.row));
-    const tile = tileAtWorld(point.x, point.y);
-    return planAt(tile.col, tile.row);
+    return board ? planAt(Math.floor(board.col), Math.floor(board.row)) : null;
   }
 
   /** The cursor over world point `point`: a hand where a click opens something, else one ready to drag. */
   function cursorAt(point: { x: number; y: number }) {
     if (performance.now() < propsFrom) return "";
     const onClaude = propAtPoint(point.x, point.y)?.kind.id === "claude";
-    return onClaude || villageAt(point) ? "pointer" : "grab";
+    return onClaude || pictureAt(point) ? "pointer" : "grab";
   }
 
   /**
-   * A click or tap on the world: on a Claude it sends little ones out; on a
-   * village it opens that village's details; on bare floor it closes them.
+   * A click or tap on the world: on a Claude it sends little ones out.
+   * Anywhere else the chicken walks there, and a village's picture also
+   * opens its details; away from a picture they close.
    */
   function clickAt(point: { x: number; y: number }, now: number) {
     const prop = propAtPoint(point.x, point.y);
@@ -1011,9 +1589,10 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
       schedule();
       return;
     }
-    const village = villageAt(point);
+    const village = pictureAt(point);
     if (village) villageStore.openSheet(village.village.id);
     else villageStore.closeSheet();
+    walkToward(point);
   }
 
   /**
@@ -1050,6 +1629,7 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     if (performance.now() < propsFrom) return;
     // Keeps a mouse drag from selecting text on the page.
     if (isMouse) event.preventDefault();
+    blurFocused();
     canvas.setPointerCapture(event.pointerId);
     presses.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (presses.size === 1) {
@@ -1084,6 +1664,7 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     }
     press.x = event.clientX;
     press.y = event.clientY;
+    following = false;
     panTo(
       camera.x - (event.clientX - fromX) / zoom,
       camera.y - (event.clientY - fromY) / zoom,
@@ -1151,9 +1732,13 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   /** Puts the view back where it was when the world was last taken down. False if there is nowhere saved. */
   function restoreView() {
     if (!savedView) return false;
+    chicken.col = chicken.fromCol = savedView.col;
+    chicken.row = chicken.fromRow = savedView.row;
+    chicken.facing = savedView.facing;
+    following = savedView.following;
     wheelScale = savedView.wheelScale;
-    camera.x = savedView.x;
-    camera.y = savedView.y;
+    camera.x = camera.fromX = camera.toX = savedView.x;
+    camera.y = camera.fromY = camera.toY = savedView.y;
     return true;
   }
 
@@ -1171,7 +1756,13 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     baseZoom = overviewZoom(window.innerWidth, window.innerHeight);
     zoomTo(settledZoom(), performance.now(), OVERVIEW_MS);
     schedule();
-    travelFromHash();
+    if (travelFromHash()) return;
+    // The keys hinted at aren't there on a touch screen; the guide shows the gestures.
+    if (touchScreen.matches) return;
+    hints.anchor = { col: chicken.col, row: chicken.row };
+    hints.shownAt = performance.now() + HANDOVER_MS;
+    hints.hiddenAt = null;
+    schedule();
   }
 
   /**
@@ -1192,8 +1783,8 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     if (restored) {
       // The window may have changed size meanwhile.
       const at = clampToWorld(camera.x, camera.y, width, height);
-      camera.x = at.x;
-      camera.y = at.y;
+      camera.x = camera.fromX = camera.toX = at.x;
+      camera.y = camera.fromY = camera.toY = at.y;
       cull(viewBounds(camera.x, camera.y));
       showFactsAtOnce();
     }
@@ -1203,9 +1794,17 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     schedule();
   }
 
+  /** The key hints are lettered in the page's text colour. */
+  function readHintInk() {
+    hintInk = getComputedStyle(document.documentElement)
+      .getPropertyValue("--foreground")
+      .trim();
+  }
+
   function recolor() {
     colors = readPalette();
     ink = readVillageInk();
+    readHintInk();
     cancelAnimationFrame(frame);
     draw(performance.now());
   }
@@ -1236,21 +1835,35 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   }
 
   /**
-   * Sends the view straight to a village, framing the whole of it, or home
-   * to the name. The floor ripples in around it as on arrival.
+   * Sends the chicken straight to a village, standing just inside its gate,
+   * or home to the name, and the view with it, framing the whole village.
+   * The floor ripples in around it as on arrival.
    */
   function travel(event: Event) {
     const id = (event as CustomEvent<string>).detail;
     const plan = PLANS.find((p) => p.village.id === id) ?? null;
     if (id !== "home" && !plan) return;
     const now = performance.now();
+
+    const col = plan ? plan.col + LOT / 2 : 0;
+    const row = plan ? plan.row + LOT - 1 : 0;
+    chicken.col = chicken.fromCol = col;
+    chicken.row = chicken.fromRow = row;
+    chicken.facing = plan ? KEY_DIRECTIONS.w : KEY_DIRECTIONS.s;
+    chicken.moveStart = -Infinity;
+    following = true;
+    releaseKeys();
+    cancelRoute();
+    if (hints.anchor && hints.hiddenAt === null) hints.hiddenAt = now;
+
     zooming.active = false;
     // A village is framed by zooming to fit it; home is the overview's own zoom.
     wheelScale = plan ? villageZoom() / baseZoom : 1;
     setZoom(settledZoom());
     const target = plan ? villageFrame(plan) : HOME;
-    camera.x = target.x;
-    camera.y = target.y;
+    camera.x = camera.fromX = camera.toX = target.x;
+    camera.y = camera.fromY = camera.toY = target.y;
+    camera.panning = false;
     const view = viewBounds(target.x, target.y);
     cull(view);
     fill(view, now, (x, y) =>
@@ -1260,19 +1873,87 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     schedule();
   }
 
+  /** Whether the keys may move the chicken: the intro is over and nothing covers the world. */
+  function worldTakesKeys() {
+    // The contact card doesn't count as covering the world, but is modal.
+    return (
+      performance.now() >= propsFrom &&
+      coveredAt === null &&
+      !document.querySelector('[aria-modal="true"]')
+    );
+  }
+
+  /** Takes focus off any button or link, so Space doesn't press it again. */
+  function blurFocused() {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.toLowerCase();
     if (key === "escape") {
+      cancelRoute();
       villageStore.closeSheet();
       return;
     }
-    if (key !== "e" || event.repeat) return;
-    const { focus, sheet } = villageStore.get();
-    if (sheet) villageStore.closeSheet();
-    else if (focus) villageStore.openSheet(focus.villageId);
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const inField =
+      !!target && (target.isContentEditable || target.matches("input, textarea, select"));
+    if (key === " ") {
+      // A button or link keeps Space to press itself.
+      if (inField || target?.closest("button, a") || !worldTakesKeys()) return;
+      // Back to the chicken, wherever the view has wandered, and held on
+      // it for as long as Space is down.
+      event.preventDefault();
+      if (event.repeat) return;
+      following = true;
+      chase.held = true;
+      chase.last = 0;
+      schedule();
+      return;
+    }
+    if (key === "e" && !event.repeat) {
+      const { focus, sheet } = villageStore.get();
+      if (sheet) villageStore.closeSheet();
+      else if (focus) villageStore.openSheet(focus.villageId);
+      return;
+    }
+    if (!(key in KEY_DIRECTIONS) || inField || !worldTakesKeys()) return;
+    // Arrow keys would otherwise scroll the page.
+    event.preventDefault();
+    if (event.repeat) return;
+    blurFocused();
+    villageStore.closeSheet();
+    cancelRoute();
+    following = true;
+    // Bring the chicken into view even if its first step is blocked.
+    follow(performance.now());
+    if (!held.includes(key)) held.push(key);
+    queued = key;
+    schedule();
   }
 
+  function onKeyUp(event: KeyboardEvent) {
+    if (event.key === " ") releaseChase();
+    const index = held.indexOf(event.key.toLowerCase());
+    if (index !== -1) held.splice(index, 1);
+  }
+
+  /** Lets go of the chicken: the view stays put, and settles its floor. */
+  function releaseChase() {
+    if (!chase.held) return;
+    chase.held = false;
+    if (!camera.panning) cull(viewBounds(camera.x, camera.y));
+  }
+
+  function releaseKeys() {
+    releaseChase();
+    held.length = 0;
+    queued = null;
+    setEdge(0, 0);
+  }
+
+  readHintInk();
   resize();
   if (intro.played()) settleWithoutIntro();
 
@@ -1280,7 +1961,8 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
   window.addEventListener(INTRO_LANDED_EVENT, onIntroLanded);
   window.addEventListener(INTRO_SKIPPED_EVENT, settleWithoutIntro);
   window.addEventListener("keydown", onKeyDown);
-  window.addEventListener("blur", onBlur);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", releaseKeys);
   window.addEventListener(TRAVEL_EVENT, travel);
   window.addEventListener(ZOOM_EVENT, onZoomEvent);
   window.addEventListener(WORLD_COVER_EVENT, onCover);
@@ -1314,8 +1996,16 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     for (const [key, tile] of tiles) {
       if (!tile.fixed && (tile.settled || tile.born < now)) risen.add(key);
     }
-    // And where the view was, to come back to.
-    savedView = { x: camera.x, y: camera.y, wheelScale };
+    // And where the visitor was, to come back to.
+    savedView = {
+      col: chicken.col,
+      row: chicken.row,
+      facing: chicken.facing,
+      following,
+      x: camera.toX,
+      y: camera.toY,
+      wheelScale,
+    };
     window.removeEventListener(TRAVEL_EVENT, travel);
     window.removeEventListener(ZOOM_EVENT, onZoomEvent);
     window.removeEventListener(WORLD_COVER_EVENT, onCover);
@@ -1340,7 +2030,8 @@ function startWorld(canvas: HTMLCanvasElement, map: MapParts) {
     window.removeEventListener(INTRO_LANDED_EVENT, onIntroLanded);
     window.removeEventListener(INTRO_SKIPPED_EVENT, settleWithoutIntro);
     window.removeEventListener("keydown", onKeyDown);
-    window.removeEventListener("blur", onBlur);
+    window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", releaseKeys);
     unwatchTheme();
   };
 }
@@ -1365,7 +2056,7 @@ export default function World() {
         ref={canvasRef}
         className="fixed inset-0 h-full w-full touch-none"
         role="img"
-        aria-label="The name Jason Ye in huge metallic letters lying flat on an endless grid floor, among a landmark for each part of his résumé. Drag to look around, scroll or pinch to zoom, and click or tap a landmark, or press E, for its details."
+        aria-label="The name Jason Ye in huge metallic letters lying flat on an endless grid floor, with a chicken beside it, among a landmark for each part of his résumé. Move the chicken with WASD or the arrow keys, or click or tap the floor to walk it there. Click or tap a landmark, or press E, for its details. Drag to look around, and scroll or pinch to zoom."
       />
       {/* Fog thickens toward the window edges, so new blocks rise out of it. */}
       <div className="fog pointer-events-none fixed inset-0" />
@@ -1377,13 +2068,13 @@ export default function World() {
             ref={mapRef}
             className="block size-[168px] touch-none rounded-[3px] sm:size-[240px]"
             role="img"
-            aria-label="Minimap of the whole world, with the area on screen boxed. Click or drag to move the view there."
+            aria-label="Minimap of the world round the view, with the chicken marked and the area on screen boxed. Click or drag to move the view there."
           />
-          {/* The coordinates of the middle of the view, tucked into the map's corner. */}
+          {/* The chicken's coordinates, tucked into the map's corner. */}
           <span
             ref={coordsRef}
             className="map-coords pointer-events-none absolute top-1.5 right-1.5 rounded-[3px] px-1.5 py-0.5 font-mono text-[10px] leading-none tabular-nums"
-            aria-label="View position: x 0, y 0"
+            aria-label="Chicken position: x 0, y 0"
           >
             <b>X</b>0{" "}
             <b>Y</b>0

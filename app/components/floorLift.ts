@@ -78,6 +78,12 @@ export function aimFloorLift(lift: FloorLift, tile: Square | null): boolean {
   return true;
 }
 
+/** How high the square holding `tile` stands right now, in world pixels; 0 when it isn't lifted. */
+export function floorLiftAt(lift: FloorLift, tile: Square): number {
+  const { col, row } = squareHolding(tile);
+  return lift.squares.get(tileKey(col, row))?.height ?? 0;
+}
+
 /**
  * Eases every square towards its height. `tiles` is the world's floor: only
  * blocks that have finished rising may lift. Returns whether any square is
